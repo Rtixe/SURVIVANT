@@ -24,7 +24,7 @@ internal sealed class LauncherForm : Form
     private readonly string _downloads = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
     private readonly Label _status = new() { AutoSize = false, Width = 520, Height = 90 };
-    private readonly Button _start = new() { Text = "Rechercher et lancer SURVIVANT", Width = 230, Height = 34 };
+    private readonly Button _start = new() { Text = "Lancer SURVIVANT", Width = 230, Height = 34 };
     private readonly HttpClient _http = new();
 
     public LauncherForm()
@@ -49,17 +49,16 @@ internal sealed class LauncherForm : Form
         };
         var intro = new Label
         {
-            Text = "Le lanceur compare automatiquement GitHub et les archives SURVIVANTvgN.zip présentes dans Téléchargements.",
+            Text = "Clique sur le bouton pour installer ou lancer la dernière version stable de SURVIVANT.",
             Location = new Point(27, 70),
             Size = new Size(515, 42)
         };
         _start.Location = new Point(27, 135);
         _status.Location = new Point(27, 185);
         _status.ForeColor = Color.FromArgb(220, 205, 170);
-        _status.Text = "Recherche automatique de la dernière version stable sur GitHub.";
+        _status.Text = "Prêt. Clique sur « Lancer SURVIVANT » pour démarrer le jeu.";
         _start.Click += async (_, _) => await FindAndLaunchAsync();
         Controls.AddRange([title, intro, _start, _status]);
-        Shown += async (_, _) => await FindAndLaunchAsync();
     }
 
     private void SetStatus(string value) => _status.Text = value;
@@ -162,7 +161,7 @@ internal sealed class LauncherForm : Form
 
             SetStatus($"Lancement de SURVIVANT vg{chosenVersion}…");
             LaunchGame(versionFolder);
-            Close();
+            SetStatus($"Le lancement de SURVIVANT vg{chosenVersion} a été demandé. Si le jeu ne s’ouvre pas, la fenêtre reste ici pour afficher les erreurs.");
         }
         catch (Exception ex)
         {
