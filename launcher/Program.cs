@@ -1,8 +1,6 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Net.Http.Headers;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -25,23 +23,18 @@ internal sealed class LauncherForm : Form
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SURVIVANT");
     private readonly string _downloads = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-    private readonly string _settingsPath;
-    private readonly TextBox _token = new() { Width = 390, UseSystemPasswordChar = true };
     private readonly Label _status = new() { AutoSize = false, Width = 520, Height = 90 };
     private readonly Button _start = new() { Text = "Rechercher et lancer SURVIVANT", Width = 230, Height = 34 };
-    private readonly Button _save = new() { Text = "Enregistrer le jeton GitHub", Width = 190, Height = 30 };
     private readonly HttpClient _http = new();
 
     public LauncherForm()
     {
-        _settingsPath = Path.Combine(_root, "Configuration", "settings.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
         Directory.CreateDirectory(Path.Combine(_root, "Versions"));
         Text = "SURVIVANT — Lanceur";
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
-        ClientSize = new Size(570, 330);
+        ClientSize = new Size(570, 245);
         BackColor = Color.FromArgb(25, 25, 29);
         ForeColor = Color.Gainsboro;
         Font = new Font("Segoe UI", 9F);
@@ -60,122 +53,28 @@ internal sealed class LauncherForm : Form
             Location = new Point(27, 70),
             Size = new Size(515, 42)
         };
-        var tokenLabel = new Label
-        {
-            Text = "Jeton GitHub (accès en lecture au dépôt privé Rtixe/SURVIVANT) :",
-            Location = new Point(27, 125),
-            AutoSize = true
-        };
-        _token.Location = new Point(27, 150);
-        _save.Location = new Point(27, 188);
-        _start.Location = new Point(27, 230);
-        _status.Location = new Point(27, 275);
+        _start.Location = new Point(27, 135);
+        _status.Location = new Point(27, 185);
         _status.ForeColor = Color.FromArgb(220, 205, 170);
-        _status.Text = "Au premier lancement, colle un jeton GitHub à accès Contents: Read-only.";
-        var help = new LinkLabel
-        {
-            Text = "Créer un jeton GitHub (accès limité au dépôt)",
-            LinkColor = Color.LightSkyBlue,
-            ActiveLinkColor = Color.LightBlue,
-            Location = new Point(230, 194),
-            AutoSize = true
-        };
-        help.LinkClicked += (_, _) => Process.Start(new ProcessStartInfo(
-            "https://github.com/settings/personal-access-tokens/new") { UseShellExecute = true });
-
-        _save.Click += async (_, _) => await SaveTokenAsync();
+        _status.Text = "Recherche automatique de la dernière version stable sur GitHub.";
         _start.Click += async (_, _) => await FindAndLaunchAsync();
-        Controls.AddRange([title, intro, tokenLabel, _token, _save, help, _start, _status]);
-
-        string? saved = ReadToken();
-        if (!string.IsNullOrWhiteSpace(saved))
-        {
-            _token.Text = saved;
-            Shown += async (_, _) => await FindAndLaunchAsync();
-        }
+        Controls.AddRange([title, intro, _start, _status]);
+        Shown += async (_, _) => await FindAndLaunchAsync();
     }
 
     private void SetStatus(string value) => _status.Text = value;
 
-    private Dictionary<string, string> ReadSettings()
-    {
-        try
-        {
-            if (File.Exists(_settingsPath))
-                return JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(_settingsPath))
-                    ?? new Dictionary<string, string>();
-        }
-        catch { }
-        return new Dictionary<string, string>();
-    }
-
-    private string? ReadToken()
-    {
-        try
-        {
-            var settings = ReadSettings();
-            if (!settings.TryGetValue("github_token", out var encrypted)) return null;
-            return Encoding.UTF8.GetString(ProtectedData.Unprotect(
-                Convert.FromBase64String(encrypted), null, DataProtectionScope.CurrentUser));
-        }
-        catch { return null; }
-    }
-
-    private async Task SaveTokenAsync()
-    {
-        var token = _token.Text.Trim();
-        if (token.Length < 20)
-        {
-            SetStatus("Jeton absent ou trop court. Crée un jeton avec Contents: Read-only.");
-            return;
-        }
-        try
-        {
-            using var client = CreateClient(token);
-            using var response = await client.GetAsync($"https://api.github.com/repos/{Repo}");
-            if (!response.IsSuccessStatusCode)
-            {
-                SetStatus($"GitHub refuse ce jeton ({(int)response.StatusCode}). Vérifie l'accès au dépôt privé.");
-                return;
-            }
-            var settings = ReadSettings();
-            settings["github_token"] = Convert.ToBase64String(ProtectedData.Protect(
-                Encoding.UTF8.GetBytes(token), null, DataProtectionScope.CurrentUser));
-            File.WriteAllText(_settingsPath, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
-            SetStatus("Jeton enregistré de façon chiffrée pour cette session Windows.");
-            await FindAndLaunchAsync();
-        }
-        catch (Exception ex) { SetStatus("Erreur pendant l'enregistrement : " + ex.Message); }
-    }
-
-    private static HttpClient CreateClient(string token)
-    {
-        var client = new HttpClient();
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("SURVIVANT-Launcher/1.0");
-        client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return client;
-    }
-
     private async Task FindAndLaunchAsync()
     {
         _start.Enabled = false;
-        _save.Enabled = false;
         try
         {
-            var token = ReadToken() ?? _token.Text.Trim();
-            if (string.IsNullOrWhiteSpace(token))
-            {
-                SetStatus("Colle d'abord ton jeton GitHub, puis clique sur Enregistrer.");
-                return;
-            }
-
             SetStatus("Recherche de la dernière version stable sur GitHub…");
-            using var client = CreateClient(token);
+            using var client = CreateClient();
             using var releasesResponse = await client.GetAsync($"https://api.github.com/repos/{Repo}/releases?per_page=100");
             if (!releasesResponse.IsSuccessStatusCode)
             {
-                SetStatus($"Impossible de lire les Releases GitHub ({(int)releasesResponse.StatusCode}). Vérifie le jeton.");
+                SetStatus($"Impossible de lire les Releases GitHub ({(int)releasesResponse.StatusCode}). Vérifie que le dépôt est public.");
                 return;
             }
 
@@ -272,7 +171,6 @@ internal sealed class LauncherForm : Form
         finally
         {
             _start.Enabled = true;
-            _save.Enabled = true;
         }
     }
 
