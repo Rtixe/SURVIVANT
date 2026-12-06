@@ -231,11 +231,12 @@ internal sealed class LauncherForm : Form
             }
         }
 
-        string? script = new[] { "survivant.py", "SURVIVANT.py", "main.py", "interface.py" }
+        // L’interface Tkinter est le point d’entrée graphique : elle doit passer avant le moteur terminal.
+        string? script = new[] { "interface.py", "Interface.py", "main.py", "survivant.py", "SURVIVANT.py" }
             .Select(name => Path.Combine(root, name)).FirstOrDefault(File.Exists);
         if (script == null) throw new FileNotFoundException("Fichier de démarrage introuvable.");
 
-        var psi = new ProcessStartInfo("py")
+        var psi = new ProcessStartInfo("pyw")
         {
             WorkingDirectory = root,
             UseShellExecute = false
@@ -243,9 +244,15 @@ internal sealed class LauncherForm : Form
         psi.ArgumentList.Add("-3");
         psi.ArgumentList.Add(script);
         try { Process.Start(psi); }
-        catch (Exception ex)
+        catch
         {
-            throw new InvalidOperationException("Python 3 est nécessaire pour lancer cette archive. Installe Python 3 puis réessaie.", ex);
+            // Repli sur py si le lanceur sans console pyw n’est pas installé.
+            psi.FileName = "py";
+            try { Process.Start(psi); }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException("Python 3 est nécessaire pour lancer l’interface graphique. Installe Python 3 puis réessaie.", ex);
+            }
         }
     }
 }
