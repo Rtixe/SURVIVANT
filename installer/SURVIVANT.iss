@@ -31,14 +31,6 @@ VersionInfoProductVersion={#MyAppVersion}
 [Tasks]
 Name: "desktopicon"; Description: "Créer un raccourci sur le Bureau"; GroupDescription: "Raccourcis :"; Flags: unchecked
 
-[Dirs]
-Name: "{app}\Launcher"
-Name: "{app}\Versions"
-Name: "{app}\Assets"
-Name: "{app}\Assets\Arcanum"
-Name: "{app}\Runtime"
-Name: "{app}\Manifests"
-
 [Files]
 Source: "..\publish\SURVIVANT.exe"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -48,10 +40,3 @@ Name: "{autodesktop}\SURVIVANT"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: 
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Lancer SURVIVANT"; Flags: postinstall nowait skipifsilent
-
-[UninstallDelete]
-Type: filesandordirs; Name: "{app}\Launcher"
-Type: filesandordirs; Name: "{app}\Versions"
-Type: filesandordirs; Name: "{app}\Assets"
-Type: filesandordirs; Name: "{app}\Runtime"
-Type: filesandordirs; Name: "{app}\Manifests"
