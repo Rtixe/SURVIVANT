@@ -1,0 +1,49 @@
+name: Build SURVIVANT Setup
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "launcher/**"
+      - "installer/**"
+      - ".github/workflows/build-installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Publish launcher
+        run: dotnet publish launcher/SURVIVANT.Launcher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $iscc = "$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { throw "ISCC.exe introuvable : $iscc" }
+          & $iscc installer/SURVIVANT.iss
+          if ($LASTEXITCODE -ne 0) { throw "La compilation Inno Setup a échoué." }
+          if (!(Test-Path dist/SURVIVANT_Setup.exe)) { throw "SURVIVANT_Setup.exe n'a pas été créé." }
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SURVIVANT_Setup
+          path: dist/SURVIVANT_Setup.exe
+          if-no-files-found: error
+          retention-days: 30
