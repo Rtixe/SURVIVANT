@@ -34,16 +34,16 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $iscc = "$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe"
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           if (!(Test-Path $iscc)) { throw "ISCC.exe introuvable : $iscc" }
           & $iscc installer/SURVIVANT.iss
           if ($LASTEXITCODE -ne 0) { throw "La compilation Inno Setup a échoué." }
-          if (!(Test-Path dist/SURVIVANT_Setup.exe)) { throw "SURVIVANT_Setup.exe n'a pas été créé." }
+          if (!(Test-Path dist/setup_survivantv1.exe)) { throw "setup_survivantv1.exe n'a pas été créé." }
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SURVIVANT_Setup
-          path: dist/SURVIVANT_Setup.exe
+          name: setup_survivantv1
+          path: dist/setup_survivantv1.exe
           if-no-files-found: error
           retention-days: 30
