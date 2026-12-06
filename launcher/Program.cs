@@ -223,7 +223,10 @@ internal sealed class LauncherForm : Form
                 if (!Directory.Exists(installed))
                 {
                     SetStatus($"Téléchargement de vg{chosenVersion} depuis GitHub…");
-                    using var download = await client.GetAsync(remote.Url, HttpCompletionOption.ResponseHeadersRead);
+                    using var request = new HttpRequestMessage(HttpMethod.Get, remote.Url);
+                    request.Headers.Accept.Clear();
+                    request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
+                    using var download = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
                     if (!download.IsSuccessStatusCode)
                     {
                         SetStatus($"Échec du téléchargement GitHub ({(int)download.StatusCode}). Aucune version installée n'a été supprimée.");
