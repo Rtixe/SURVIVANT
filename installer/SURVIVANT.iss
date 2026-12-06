@@ -4,11 +4,11 @@
 #define MyAppExeName "SURVIVANT.exe"
 
 [Setup]
-AppId={{A4D0A0E9-DA5D-4D4C-8E0C-2F6A1D4B8F31}
+AppId={{B2F4D6A8-9C10-4E32-8F54-6A7B8C9D0E11}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName={autopf}\SURVIVANT
+DefaultDirName={userprofile}\Downloads
 DefaultGroupName=SURVIVANT
 DisableProgramGroupPage=yes
 OutputDir=..\dist
@@ -16,7 +16,7 @@ OutputBaseFilename=setup_survivantv1
 UninstallDisplayIcon={app}\{#MyAppExeName}
 ArchitecturesInstallIn64BitMode=x64
 ArchitecturesAllowed=x64
-PrivilegesRequired=admin
+PrivilegesRequired=lowest
 WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
