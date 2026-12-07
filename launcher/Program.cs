@@ -90,7 +90,7 @@ internal sealed class LauncherForm : Form
                     Url = a.GetProperty("url").GetString() ?? "",
                     BrowserUrl = a.GetProperty("browser_download_url").GetString() ?? ""
                 }))
-                .Where(a => a.Version >= 0 && a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                .Where(a => a.Version == 84 && a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(a => a.Version)
                 .FirstOrDefault();
 
@@ -102,36 +102,35 @@ internal sealed class LauncherForm : Form
                 }))
                 .FirstOrDefault(a => string.Equals(a.Name, "SURVIVANT_Assets_arcanum.zip", StringComparison.OrdinalIgnoreCase));
 
-            if (remote == null)
-            {
-                SetStatus("Aucune archive SURVIVANTvgN.zip trouvée dans les Releases stables de GitHub.");
-                return;
-            }
-
             Directory.CreateDirectory(_downloads);
             var local = Directory.EnumerateFiles(_downloads, "SURVIVANTvg*.zip", SearchOption.TopDirectoryOnly)
                 .Select(p => new { Path = p, Version = ParseVersion(Path.GetFileName(p)) })
-                .Where(x => x.Version >= 0)
-                .OrderByDescending(x => x.Version)
+                .Where(x => x.Version == 84)
                 .FirstOrDefault();
+
+            if (local == null && remote == null)
+            {
+                SetStatus("La base demandée est vg84 : place SURVIVANTvg84.zip dans Téléchargements ou publie cette archive dans une Release GitHub. Le lanceur ne basculera pas tout seul sur vg85.");
+                return;
+            }
 
             string archivePath;
             int chosenVersion;
-            if (local != null && local.Version > remote.Version)
+            if (local != null)
             {
                 archivePath = local.Path;
-                chosenVersion = local.Version;
-                SetStatus($"La version locale vg{chosenVersion} est plus récente que GitHub. Préparation…");
+                chosenVersion = 84;
+                SetStatus("Utilisation de SURVIVANTvg84.zip depuis Téléchargements…");
             }
             else
             {
-                chosenVersion = remote.Version;
-                archivePath = Path.Combine(_root, "Telechargements", remote.Name);
+                chosenVersion = 84;
+                archivePath = Path.Combine(_root, "Telechargements", remote!.Name);
                 Directory.CreateDirectory(Path.GetDirectoryName(archivePath)!);
                 string installed = Path.Combine(_root, "Versions", "vg" + chosenVersion);
                 if (!Directory.Exists(installed))
                 {
-                    SetStatus($"Téléchargement de vg{chosenVersion} depuis GitHub…");
+                    SetStatus("Téléchargement de vg84 depuis GitHub…");
                     using var request = new HttpRequestMessage(HttpMethod.Get, remote.Url);
                     request.Headers.Accept.Clear();
                     request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
