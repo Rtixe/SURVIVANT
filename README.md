@@ -1,14 +1,36 @@
-# SURVIVANT
+# SURVIVANT — Les Terres oubliées
 
-Projet du jeu **SURVIVANT — Les Terres oubliées**.
+Jeu RPG Python avec interface graphique Tkinter/isométrique.
 
 ## Installation Windows
 
-Le dépôt prépare un installateur Windows Inno Setup. Le workflow GitHub Actions compile le lanceur `SURVIVANT.exe`, construit `SURVIVANT_Setup.exe` et publie le programme d'installation comme artefact téléchargeable.
+L'installateur place le lanceur dans :
 
-## Architecture cible
+C:\\Users\\Public\\Documents\\SURVIVANT\\
 
-- Programme : `C:\\Program Files\\SURVIVANT\\`
-- Données propres à chaque compte Windows : `%LOCALAPPDATA%\\SURVIVANT\\`
+Le lanceur installe les versions dans Versions\\vgN\\ et les ressources partagées dans :
 
-L'installateur initial prépare les dossiers et installe le lanceur de base. Il ne distribue pas encore le contenu du jeu ni les assets Arcanum.
+C:\\Users\\Public\\Documents\\SURVIVANT\\SURVIVANT_Assets\\arcanum\\
+
+Les archives de versions SURVIVANTvgN.zip peuvent rester dans le dossier Téléchargements de l'utilisateur.
+
+## Structure attendue d'une version
+
+SURVIVANTvgN/
+- survivant.py
+- Data/ (dont QuestMotor/quetes/1-100/)
+- Code/interface.py
+- Code/combat_system.py
+- Code/quest_adapter.py
+- Code/admin_panel.py
+- Code/quest_motor/
+
+Le point d'entrée graphique est Code/interface.py. Le moteur survivant.py est chargé par l'interface et ne doit pas être lancé à sa place.
+
+## Pack de ressources
+
+Pour installer automatiquement les ressources manquantes, une Release stable doit également contenir une archive nommée exactement SURVIVANT_Assets_arcanum.zip.
+
+Cette archive doit contenir SURVIVANT_Assets/arcanum/ à sa racine, avec notamment Monstres, Compétences, objets, Images_nettoyees, 01_Batiments_Facades_sprites_individuels et les fichiers du HUD/inventaire.
+
+Le lanceur vérifie la présence des ressources avant de démarrer le jeu. Il ne supprime pas les versions déjà installées.
