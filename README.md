@@ -4,35 +4,50 @@ Jeu RPG Python avec interface graphique Tkinter/isométrique.
 
 ## Installation Windows
 
-L'installateur place le lanceur dans :
+Le seul fichier à télécharger et à lancer est **Setup.exe**, publié dans la Release GitHub **SURVIVANT — Installateur Windows**.
 
-C:\\Users\\Public\\Documents\\SURVIVANT\\
+L'installateur demande les droits administrateur et installe le lanceur dans :
 
-Le lanceur installe les versions dans Versions\\vgN\\ et les ressources partagées dans :
+`C:\Program Files\SURVIVANT`
 
-C:\\Users\\Public\\Documents\\SURVIVANT\\SURVIVANT_Assets\\arcanum\\
+Au premier lancement, le lanceur doit récupérer automatiquement depuis les Releases GitHub :
+- l'archive de la dernière version stable `SURVIVANTvgN.zip` (vg86 ou supérieure) ;
+- `SURVIVANT_Assets_arcanum.zip`, les ressources partagées ;
+- `python-3.13.11-amd64.exe`, le runtime Python nécessaire au jeu.
 
-Les archives de versions SURVIVANTvgN.zip peuvent rester dans le dossier Téléchargements de l'utilisateur.
+Aucun fichier de jeu ou pack de ressources ne doit être placé manuellement dans Téléchargements.
 
-## Structure attendue d'une version
+## Architecture installée
 
-SURVIVANTvgN/
-- survivant.py
-- Data/ (dont QuestMotor/quetes/1-100/)
-- Code/interface.py
-- Code/combat_system.py
-- Code/quest_adapter.py
-- Code/admin_panel.py
-- Code/quest_motor/
+```
+C:\Program Files\SURVIVANT\
+  SURVIVANT.exe
+  Runtime\Python\
+  Versions\
+    vg86\
+      survivant.py
+      Code\
+        interface.py
+        combat_system.py
+        quest_adapter.py
+        admin_panel.py
+        quest_motor\
+      Data\
+        QuestMotor\
+          quetes\
+            1-100\
+  SURVIVANT_Assets\
+    arcanum\
+  _telechargements\
+  _temp\
+```
 
-Le point d'entrée graphique est Code/interface.py. Le moteur survivant.py est chargé par l'interface et ne doit pas être lancé à sa place.
+Le jeu utilise le moteur et les données de sa version, tandis que les ressources Arcanum et les sauvegardes sont partagées à la racine de l'installation. Les réglages HUD sont également stockés dans le dossier partagé pour survivre aux mises à jour.
 
-## Pack de ressources
+## Publication des versions
 
-Pour installer automatiquement les ressources manquantes, une Release stable doit également contenir une archive nommée exactement SURVIVANT_Assets_arcanum.zip.
+Chaque Release stable destinée au lanceur doit contenir ensemble :
+- `SURVIVANTvgN.zip`
+- `SURVIVANT_Assets_arcanum.zip`
 
-Cette archive doit contenir SURVIVANT_Assets/arcanum/ à sa racine, avec notamment Monstres, Compétences, objets, Images_nettoyees, 01_Batiments_Facades_sprites_individuels et les fichiers du HUD/inventaire.
-
-Le lanceur vérifie la présence des ressources avant de démarrer le jeu. Il ne supprime pas les versions déjà installées.
-
-La configuration actuelle utilise volontairement vg84 comme base et ne sélectionne pas automatiquement vg85. Tant que l'archive vg84 n'est pas publiée dans une Release, place SURVIVANTvg84.zip et SURVIVANT_Assets_arcanum.zip dans le dossier Téléchargements : le lanceur les installera dans les emplacements partagés ci-dessus.
+Le lanceur vérifie les archives, contrôle leur SHA-256 lorsque GitHub fournit le condensat, extrait les fichiers sans accepter les chemins dangereux et conserve les sauvegardes partagées.
