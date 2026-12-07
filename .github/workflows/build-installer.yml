@@ -40,21 +40,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "La compilation Inno Setup a échoué." }
           if (!(Test-Path dist/Setup.exe)) { throw "Setup.exe n'a pas été créé." }
 
-      - name: Download official Python runtime for the launcher
+      - name: Build portable Python runtime package
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Invoke-WebRequest -Uri "https://www.python.org/ftp/python/3.13.11/python-3.13.11-amd64.exe" -OutFile "dist/python-3.13.11-amd64.exe"
-          if (!(Test-Path "dist/python-3.13.11-amd64.exe")) { throw "Runtime Python introuvable." }
+          $runtime = Join-Path (Get-Location) 'dist/runtime/Python'
+          New-Item -ItemType Directory -Force -Path $runtime | Out-Null
+          Invoke-WebRequest -Uri "https://www.python.org/ftp/python/3.13.11/python-3.13.11-amd64.exe" -OutFile "dist/python-installer.exe"
+          $arguments = @('/quiet', 'InstallAllUsers=0', "TargetDir=$runtime", 'Include_launcher=0', 'Include_pip=1', 'Include_tcltk=1', 'Include_test=0', 'PrependPath=0')
+          $process = Start-Process -FilePath "dist/python-installer.exe" -ArgumentList $arguments -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installation Python dans le runner CI échouée : $($process.ExitCode)" }
+          if (!(Test-Path "$runtime/python.exe") -or !(Test-Path "$runtime/pythonw.exe")) { throw "Le runtime CI ne contient pas python.exe et pythonw.exe." }
+          Compress-Archive -Path "$runtime/*" -DestinationPath "dist/SURVIVANT-Python-3.13.11-win64.zip" -CompressionLevel Optimal
+          if (!(Test-Path "dist/SURVIVANT-Python-3.13.11-win64.zip")) { throw "Le ZIP du runtime Python n'a pas été créé." }
 
-      - name: Publish Setup and Python runtime on GitHub Releases
+      - name: Publish Setup and packaged Python runtime on GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: setup-latest
           name: SURVIVANT — Installateur Windows
-          body: "Télécharge uniquement Setup.exe. Le lanceur récupère ensuite le jeu, les ressources et le runtime Python depuis les Releases GitHub."
+          body: "Télécharge uniquement Setup.exe. Le lanceur récupère ensuite le jeu, les ressources et le runtime Python déjà préparé depuis les Releases GitHub."
           make_latest: false
           files: |
             dist/Setup.exe
-            dist/python-3.13.11-amd64.exe
+            dist/SURVIVANT-Python-3.13.11-win64.zip
           overwrite_files: true
