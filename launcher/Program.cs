@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -20,21 +21,19 @@ internal sealed class LauncherForm : Form
 {
     private const string Repo = "Rtixe/SURVIVANT";
     private readonly string _root = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments), "SURVIVANT");
-    private readonly string _downloads = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "SURVIVANT");
     private readonly Label _status = new() { AutoSize = false, Width = 520, Height = 90 };
-    private readonly Button _start = new() { Text = "Lancer SURVIVANT", Width = 230, Height = 34 };
+    private readonly Button _start = new() { Text = "Installer / lancer SURVIVANT", Width = 260, Height = 36 };
     private readonly HttpClient _http = new();
 
     public LauncherForm()
     {
-        Directory.CreateDirectory(Path.Combine(_root, "Versions"));
-        Text = "SURVIVANT — Lanceur";
+        Directory.CreateDirectory(_root);
+        Text = "SURVIVANT — Installation et lancement";
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
-        ClientSize = new Size(570, 245);
+        ClientSize = new Size(570, 255);
         BackColor = Color.FromArgb(25, 25, 29);
         ForeColor = Color.Gainsboro;
         Font = new Font("Segoe UI", 9F);
@@ -49,136 +48,155 @@ internal sealed class LauncherForm : Form
         };
         var intro = new Label
         {
-            Text = "Clique sur le bouton pour installer ou lancer la dernière version stable de SURVIVANT.",
+            Text = "Le programme récupère automatiquement le jeu et ses ressources depuis GitHub.",
             Location = new Point(27, 70),
             Size = new Size(515, 42)
         };
         _start.Location = new Point(27, 135);
-        _status.Location = new Point(27, 185);
+        _status.Location = new Point(27, 190);
         _status.ForeColor = Color.FromArgb(220, 205, 170);
-        _status.Text = "Prêt. Clique sur « Lancer SURVIVANT » pour démarrer le jeu.";
+        _status.Text = "Prêt.";
         _start.Click += async (_, _) => await FindAndLaunchAsync();
         Controls.AddRange([title, intro, _start, _status]);
     }
 
-    private void SetStatus(string value) => _status.Text = value;
+    private void SetStatus(string value)
+    {
+        _status.Text = value;
+        _status.Refresh();
+    }
 
     private async Task FindAndLaunchAsync()
     {
         _start.Enabled = false;
         try
         {
-            SetStatus("Recherche de la dernière version stable sur GitHub…");
+            SetStatus("Connexion à GitHub…");
             using var client = CreateClient();
-            using var releasesResponse = await client.GetAsync($"https://api.github.com/repos/{Repo}/releases?per_page=100");
-            if (!releasesResponse.IsSuccessStatusCode)
-            {
-                SetStatus($"Impossible de lire les Releases GitHub ({(int)releasesResponse.StatusCode}). Vérifie que le dépôt est public.");
-                return;
-            }
+            using var response = await client.GetAsync(
+                $"https://api.github.com/repos/{Repo}/releases?per_page=100");
+            response.EnsureSuccessStatusCode();
 
-            using var releasesDoc = JsonDocument.Parse(await releasesResponse.Content.ReadAsStringAsync());
-            var stableReleases = releasesDoc.RootElement.EnumerateArray()
-                .Where(r => !r.GetProperty("draft").GetBoolean() && !r.GetProperty("prerelease").GetBoolean())
+            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var releases = document.RootElement.EnumerateArray()
+                .Where(r => !r.GetProperty("draft").GetBoolean() &&
+                            !r.GetProperty("prerelease").GetBoolean())
                 .ToArray();
 
-            var remote = stableReleases
-                .SelectMany(r => r.GetProperty("assets").EnumerateArray().Select(a => new
-                {
-                    Version = ParseVersion(a.GetProperty("name").GetString() ?? ""),
-                    Name = a.GetProperty("name").GetString() ?? "",
-                    Url = a.GetProperty("url").GetString() ?? "",
-                    BrowserUrl = a.GetProperty("browser_download_url").GetString() ?? ""
-                }))
-                .Where(a => a.Version == 84 && a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(a => a.Version)
-                .FirstOrDefault();
-
-            var assetPack = stableReleases
-                .SelectMany(r => r.GetProperty("assets").EnumerateArray().Select(a => new
-                {
-                    Name = a.GetProperty("name").GetString() ?? "",
-                    Url = a.GetProperty("url").GetString() ?? ""
-                }))
-                .FirstOrDefault(a => string.Equals(a.Name, "SURVIVANT_Assets_arcanum.zip", StringComparison.OrdinalIgnoreCase));
-
-            Directory.CreateDirectory(_downloads);
-            var local = Directory.EnumerateFiles(_downloads, "SURVIVANTvg*.zip", SearchOption.TopDirectoryOnly)
-                .Select(p => new { Path = p, Version = ParseVersion(Path.GetFileName(p)) })
-                .Where(x => x.Version == 84)
-                .FirstOrDefault();
-
-            if (local == null && remote == null)
+            var candidates = releases.SelectMany(release =>
             {
-                SetStatus("La base demandée est vg84 : place SURVIVANTvg84.zip dans Téléchargements ou publie cette archive dans une Release GitHub. Le lanceur ne basculera pas tout seul sur vg85.");
-                return;
-            }
+                var assets = release.GetProperty("assets").EnumerateArray().ToArray();
+                var game = assets.FirstOrDefault(a =>
+                    ParseVersion(a.GetProperty("name").GetString() ?? "") >= 86);
+                var pack = assets.FirstOrDefault(a => string.Equals(
+                    a.GetProperty("name").GetString(), "SURVIVANT_Assets_arcanum.zip",
+                    StringComparison.OrdinalIgnoreCase));
+                return game.ValueKind == JsonValueKind.Undefined ||
+                       pack.ValueKind == JsonValueKind.Undefined
+                    ? Array.Empty<ReleasePackage>()
+                    : new[] { new ReleasePackage(
+                        ParseVersion(game.GetProperty("name").GetString() ?? ""),
+                        game.GetProperty("name").GetString() ?? "",
+                        game.GetProperty("browser_download_url").GetString() ?? "",
+                        game.TryGetProperty("digest", out var gd) ? gd.GetString() : null,
+                        pack.GetProperty("browser_download_url").GetString() ?? "",
+                        pack.TryGetProperty("digest", out var pd) ? pd.GetString() : null) };
+            }).Where(x => x.Version >= 86).OrderByDescending(x => x.Version).ToArray();
 
-            string archivePath;
-            int chosenVersion;
-            if (local != null)
-            {
-                archivePath = local.Path;
-                chosenVersion = 84;
-                SetStatus("Utilisation de SURVIVANTvg84.zip depuis Téléchargements…");
-            }
-            else
-            {
-                chosenVersion = 84;
-                archivePath = Path.Combine(_root, "Telechargements", remote!.Name);
-                Directory.CreateDirectory(Path.GetDirectoryName(archivePath)!);
-                string installed = Path.Combine(_root, "Versions", "vg" + chosenVersion);
-                if (!Directory.Exists(installed))
-                {
-                    SetStatus("Téléchargement de vg84 depuis GitHub…");
-                    using var request = new HttpRequestMessage(HttpMethod.Get, remote.Url);
-                    request.Headers.Accept.Clear();
-                    request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
-                    using var download = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
-                    if (!download.IsSuccessStatusCode)
-                    {
-                        SetStatus($"Échec du téléchargement GitHub ({(int)download.StatusCode}). Aucune version installée n'a été supprimée.");
-                        return;
-                    }
-                    await using var fs = new FileStream(archivePath, FileMode.Create, FileAccess.Write, FileShare.None);
-                    await download.Content.CopyToAsync(fs);
-                }
-            }
+            if (candidates.Length == 0)
+                throw new InvalidDataException(
+                    "Aucune Release stable complète vg86+ trouvée sur GitHub. " +
+                    "La Release doit contenir SURVIVANTvgN.zip et SURVIVANT_Assets_arcanum.zip.");
 
-            string versionFolder = Path.Combine(_root, "Versions", "vg" + chosenVersion);
-            if (!Directory.Exists(versionFolder))
+            var package = candidates[0];
+            string versionFolder = Path.Combine(_root, "Versions", "vg" + package.Version);
+            string downloadFolder = Path.Combine(_root, "_telechargements");
+            Directory.CreateDirectory(downloadFolder);
+
+            if (!IsValidGame(versionFolder))
             {
-                SetStatus($"Vérification et installation de vg{chosenVersion}…");
-                string staging = Path.Combine(_root, "Temporaire", "vg" + chosenVersion + "_" + Guid.NewGuid().ToString("N"));
+                string gameArchive = Path.Combine(downloadFolder, package.GameName);
+                SetStatus($"Téléchargement de SURVIVANT vg{package.Version}…");
+                await DownloadVerifiedAsync(client, package.GameUrl, gameArchive, package.GameDigest);
+
+                string staging = Path.Combine(_root, "_temp", Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(staging);
                 try
                 {
-                    ExtractSafely(archivePath, staging);
-                    var root = ResolveGameRoot(staging);
-                    if (!HasLaunchFile(root))
-                        throw new InvalidDataException("L'archive ne contient pas de point de démarrage reconnu (SURVIVANT.exe, survivant.py ou main.py).");
-                    Directory.CreateDirectory(Path.GetDirectoryName(versionFolder)!);
+                    ExtractSafely(gameArchive, staging);
+                    string gameRoot = ResolveGameRoot(staging);
+                    if (!HasLaunchFiles(gameRoot))
+                        throw new InvalidDataException("L’archive vg" + package.Version +
+                            " ne contient pas Code/interface.py, survivant.py et Data.");
                     if (Directory.Exists(versionFolder)) Directory.Delete(versionFolder, true);
-                    Directory.Move(root, versionFolder);
+                    Directory.CreateDirectory(Path.GetDirectoryName(versionFolder)!);
+                    Directory.Move(gameRoot, versionFolder);
                 }
-                catch
+                finally
                 {
                     if (Directory.Exists(staging)) Directory.Delete(staging, true);
-                    throw;
                 }
-                if (Directory.Exists(staging)) Directory.Delete(staging, true);
             }
 
-            SetStatus("Vérification des ressources Arcanum partagées…");
-            await EnsureAssetsAsync(client, assetPack?.Url);
+            if (!HasAssets())
+            {
+                string assetsArchive = Path.Combine(downloadFolder, "SURVIVANT_Assets_arcanum.zip");
+                SetStatus("Téléchargement des ressources Arcanum…");
+                await DownloadVerifiedAsync(client, package.AssetsUrl, assetsArchive, package.AssetsDigest);
+                string staging = Path.Combine(_root, "_temp", "assets_" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(staging);
+                try
+                {
+                    ExtractSafely(assetsArchive, staging);
+                    string source = ResolveAssetsRoot(staging);
+                    string destination = Path.Combine(_root, "SURVIVANT_Assets");
+                    CopyDirectory(source, destination);
+                }
+                finally
+                {
+                    if (Directory.Exists(staging)) Directory.Delete(staging, true);
+                }
+                if (!HasAssets())
+                    throw new InvalidDataException("Le pack téléchargé ne contient pas les ressources Arcanum indispensables.");
+            }
 
-            SetStatus($"Lancement de SURVIVANT vg{chosenVersion}…");
-            LaunchGame(versionFolder);
-            SetStatus($"Le lancement de SURVIVANT vg{chosenVersion} a été demandé. Si le jeu ne s’ouvre pas, la fenêtre reste ici pour afficher les erreurs.");
+            string pythonw = Path.Combine(_root, "Runtime", "Python", "pythonw.exe");
+            string python = Path.Combine(_root, "Runtime", "Python", "python.exe");
+            if (!File.Exists(pythonw))
+            {
+                // Le runtime doit être fourni dans la même Release pour conserver une installation autonome.
+                var runtimeAsset = FindRuntimeAsset(releases);
+                if (runtimeAsset is null)
+                    throw new FileNotFoundException(
+                        "Le runtime Python embarqué est absent de la Release GitHub. " +
+                        "Ajoute python-3.13.11-amd64.exe aux assets de la Release vg86.");
+                SetStatus("Téléchargement et installation du runtime Python…");
+                string installer = Path.Combine(downloadFolder, "python-3.13.11-amd64.exe");
+                await DownloadVerifiedAsync(client, runtimeAsset.Value.Url, installer, runtimeAsset.Value.Digest);
+                string runtimeFolder = Path.GetDirectoryName(python)!;
+                Directory.CreateDirectory(runtimeFolder);
+                using var install = Process.Start(new ProcessStartInfo(installer,
+                    $"/quiet InstallAllUsers=1 TargetDir=\"{runtimeFolder}\" Include_launcher=0 Include_pip=0 Include_tcltk=1 Include_test=0 PrependPath=0")
+                { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
+                if (install is null) throw new InvalidOperationException("Impossible de démarrer l’installation de Python.");
+                await install.WaitForExitAsync();
+                if (install.ExitCode != 0 || !File.Exists(pythonw))
+                    throw new InvalidOperationException("L’installation du runtime Python a échoué (code " + install.ExitCode + ").");
+            }
+
+            SetStatus($"Lancement de SURVIVANT vg{package.Version}…");
+            var psi = new ProcessStartInfo(pythonw)
+            {
+                WorkingDirectory = versionFolder,
+                UseShellExecute = false
+            };
+            psi.ArgumentList.Add(Path.Combine(versionFolder, "Code", "interface.py"));
+            Process.Start(psi);
+            SetStatus($"SURVIVANT vg{package.Version} a été lancé.");
         }
         catch (Exception ex)
         {
-            SetStatus("Impossible de lancer SURVIVANT : " + ex.Message);
+            SetStatus("Erreur : " + ex.Message);
         }
         finally
         {
@@ -189,7 +207,7 @@ internal sealed class LauncherForm : Form
     private static HttpClient CreateClient()
     {
         var client = new HttpClient();
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("SURVIVANT-Launcher/1.0");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("SURVIVANT-Setup/2.0");
         client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return client;
     }
@@ -200,91 +218,61 @@ internal sealed class LauncherForm : Form
         return match.Success && int.TryParse(match.Groups[1].Value, out int n) ? n : -1;
     }
 
-    private async Task EnsureAssetsAsync(HttpClient client, string? remoteAssetUrl)
+    private static bool IsValidGame(string folder) =>
+        Directory.Exists(folder) && HasLaunchFiles(folder);
+
+    private bool HasAssets()
     {
-        string sharedAssets = Path.Combine(_root, "SURVIVANT_Assets", "arcanum");
-        bool assetsPresent =
-            Directory.Exists(Path.Combine(sharedAssets, "Monstres")) &&
-            Directory.Exists(Path.Combine(sharedAssets, "Compétences")) &&
-            Directory.Exists(Path.Combine(sharedAssets, "objets")) &&
-            Directory.Exists(Path.Combine(sharedAssets, "Images_nettoyees")) &&
-            Directory.Exists(Path.Combine(sharedAssets, "01_Batiments_Facades_sprites_individuels")) &&
-            File.Exists(Path.Combine(sharedAssets, "inventaire_arcanum.png"));
-
-        if (assetsPresent) return;
-
-        Directory.CreateDirectory(_downloads);
-        string localArchive = Path.Combine(_downloads, "SURVIVANT_Assets_arcanum.zip");
-        string archivePath;
-
-        if (File.Exists(localArchive))
-        {
-            archivePath = localArchive;
-            SetStatus("Installation du pack Arcanum déjà présent dans Téléchargements…");
-        }
-        else
-        {
-            if (string.IsNullOrWhiteSpace(remoteAssetUrl))
-                throw new FileNotFoundException(
-                    "Le pack SURVIVANT_Assets_arcanum.zip est absent de la Release GitHub et de Téléchargements. " +
-                    "Il doit être publié dans une Release stable pour que le lanceur puisse l'installer.");
-
-            archivePath = Path.Combine(_root, "Telechargements", "SURVIVANT_Assets_arcanum.zip");
-            Directory.CreateDirectory(Path.GetDirectoryName(archivePath)!);
-            SetStatus("Téléchargement des assets Arcanum partagés…");
-            using var request = new HttpRequestMessage(HttpMethod.Get, remoteAssetUrl);
-            request.Headers.Accept.Clear();
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
-            using var download = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
-            if (!download.IsSuccessStatusCode)
-                throw new HttpRequestException($"Échec du téléchargement des assets GitHub ({(int)download.StatusCode}).");
-            await using var fs = new FileStream(archivePath, FileMode.Create, FileAccess.Write, FileShare.None);
-            await download.Content.CopyToAsync(fs);
-        }
-
-        string staging = Path.Combine(_root, "Temporaire", "assets_" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(staging);
-        try
-        {
-            ExtractSafely(archivePath, staging);
-            string extractedRoot = staging;
-            if (!Directory.Exists(Path.Combine(extractedRoot, "SURVIVANT_Assets", "arcanum")))
-            {
-                var wrapper = Directory.GetDirectories(staging)
-                    .FirstOrDefault(d => Directory.Exists(Path.Combine(d, "SURVIVANT_Assets", "arcanum")));
-                if (wrapper != null) extractedRoot = wrapper;
-            }
-            string expectedRoot = Path.Combine(extractedRoot, "SURVIVANT_Assets", "arcanum");
-            if (!Directory.Exists(expectedRoot))
-                throw new InvalidDataException(
-                    "Le pack d'assets n'a pas la structure attendue : SURVIVANT_Assets/arcanum/.");
-
-            string destination = Path.Combine(_root, "SURVIVANT_Assets");
-            Directory.CreateDirectory(destination);
-            CopyDirectory(Path.Combine(extractedRoot, "SURVIVANT_Assets"), destination);
-        }
-        finally
-        {
-            if (Directory.Exists(staging)) Directory.Delete(staging, true);
-        }
-
-        if (!Directory.Exists(Path.Combine(sharedAssets, "Monstres")) ||
-            !Directory.Exists(Path.Combine(sharedAssets, "Compétences")) ||
-            !Directory.Exists(Path.Combine(sharedAssets, "objets")) ||
-            !File.Exists(Path.Combine(sharedAssets, "inventaire_arcanum.png")))
-            throw new InvalidDataException("Le pack Arcanum a été extrait, mais certains dossiers indispensables sont absents.");
+        string root = Path.Combine(_root, "SURVIVANT_Assets", "arcanum");
+        return Directory.Exists(Path.Combine(root, "Monstres")) &&
+               Directory.Exists(Path.Combine(root, "Compétences")) &&
+               Directory.Exists(Path.Combine(root, "Objets")) &&
+               Directory.Exists(Path.Combine(root, "01_Batiments_Facades_sprites_individuels")) &&
+               File.Exists(Path.Combine(root, "inventaire_arcanum.png"));
     }
 
-    private static void CopyDirectory(string source, string destination)
+    private static bool HasLaunchFiles(string root) =>
+        File.Exists(Path.Combine(root, "Code", "interface.py")) &&
+        File.Exists(Path.Combine(root, "Code", "combat_system.py")) &&
+        File.Exists(Path.Combine(root, "Code", "quest_adapter.py")) &&
+        File.Exists(Path.Combine(root, "survivant.py")) &&
+        Directory.Exists(Path.Combine(root, "Data"));
+
+    private static (string Url, string? Digest)? FindRuntimeAsset(JsonElement[] releases)
     {
-        Directory.CreateDirectory(destination);
-        foreach (var file in Directory.GetFiles(source))
+        foreach (var release in releases)
+        foreach (var asset in release.GetProperty("assets").EnumerateArray())
         {
-            string target = Path.Combine(destination, Path.GetFileName(file));
-            File.Copy(file, target, true);
+            string name = asset.GetProperty("name").GetString() ?? "";
+            if (string.Equals(name, "python-3.13.11-amd64.exe", StringComparison.OrdinalIgnoreCase))
+                return (asset.GetProperty("browser_download_url").GetString() ?? "",
+                    asset.TryGetProperty("digest", out var digest) ? digest.GetString() : null);
         }
-        foreach (var directory in Directory.GetDirectories(source))
-            CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
+        return null;
+    }
+
+    private static async Task DownloadVerifiedAsync(
+        HttpClient client, string url, string destination, string? expectedDigest)
+    {
+        if (string.IsNullOrWhiteSpace(url)) throw new InvalidDataException("URL GitHub de téléchargement absente.");
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+        response.EnsureSuccessStatusCode();
+        string temporary = destination + ".part";
+        await using (var output = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+            await response.Content.CopyToAsync(output);
+
+        if (!string.IsNullOrWhiteSpace(expectedDigest) && expectedDigest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+        {
+            await using var input = File.OpenRead(temporary);
+            string actual = Convert.ToHexString(await SHA256.HashDataAsync(input)).ToLowerInvariant();
+            if (!string.Equals(actual, expectedDigest["sha256:".Length..], StringComparison.OrdinalIgnoreCase))
+            {
+                File.Delete(temporary);
+                throw new InvalidDataException("La vérification SHA-256 du fichier téléchargé a échoué.");
+            }
+        }
+        if (File.Exists(destination)) File.Delete(destination);
+        File.Move(temporary, destination);
     }
 
     private static void ExtractSafely(string zipPath, string destination)
@@ -296,7 +284,8 @@ internal sealed class LauncherForm : Form
             string target = Path.GetFullPath(Path.Combine(destination, entry.FullName));
             if (!target.StartsWith(fullDestination, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Archive refusée : chemin interne non sécurisé.");
-            if (entry.FullName.EndsWith("/", StringComparison.Ordinal) || entry.FullName.EndsWith("\\", StringComparison.Ordinal))
+            if (entry.FullName.EndsWith("/", StringComparison.Ordinal) ||
+                entry.FullName.EndsWith("\\", StringComparison.Ordinal))
             {
                 Directory.CreateDirectory(target);
                 continue;
@@ -309,59 +298,31 @@ internal sealed class LauncherForm : Form
     private static string ResolveGameRoot(string staging)
     {
         var dirs = Directory.GetDirectories(staging);
-        var files = Directory.GetFiles(staging);
-        if (files.Length == 0 && dirs.Length == 1) return dirs[0];
-        return staging;
+        return Directory.GetFiles(staging).Length == 0 && dirs.Length == 1 ? dirs[0] : staging;
     }
 
-    private static bool HasLaunchFile(string root) =>
-        (File.Exists(Path.Combine(root, "Code", "interface.py")) ||
-         File.Exists(Path.Combine(root, "interface.py"))) &&
-        File.Exists(Path.Combine(root, "survivant.py")) &&
-        Directory.Exists(Path.Combine(root, "Data"));
-
-    private static void LaunchGame(string root)
+    private static string ResolveAssetsRoot(string staging)
     {
-        foreach (var name in new[] { "SURVIVANT.exe", "survivant.exe" })
+        string direct = Path.Combine(staging, "SURVIVANT_Assets");
+        if (Directory.Exists(direct)) return direct;
+        foreach (var dir in Directory.GetDirectories(staging, "*", SearchOption.AllDirectories))
         {
-            string exe = Path.Combine(root, name);
-            if (File.Exists(exe))
-            {
-                Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = root, UseShellExecute = true });
-                return;
-            }
+            if (string.Equals(Path.GetFileName(dir), "SURVIVANT_Assets", StringComparison.OrdinalIgnoreCase))
+                return dir;
         }
-
-        // L’interface Tkinter est le point d’entrée graphique : elle doit passer avant le moteur terminal.
-        // vg84 place l'interface graphique et ses modules dans Code/.
-        // Ne jamais lancer survivant.py en premier : c'est le moteur terminal.
-        string? script = new[]
-        {
-            Path.Combine(root, "Code", "interface.py"),
-            Path.Combine(root, "Code", "Interface.py"),
-            Path.Combine(root, "interface.py"),
-            Path.Combine(root, "Interface.py"),
-            Path.Combine(root, "main.py")
-        }.FirstOrDefault(File.Exists);
-        if (script == null) throw new FileNotFoundException("Fichier de démarrage introuvable.");
-
-        var psi = new ProcessStartInfo("pyw")
-        {
-            WorkingDirectory = root,
-            UseShellExecute = false
-        };
-        psi.ArgumentList.Add("-3");
-        psi.ArgumentList.Add(script);
-        try { Process.Start(psi); }
-        catch
-        {
-            // Repli sur py si le lanceur sans console pyw n’est pas installé.
-            psi.FileName = "py";
-            try { Process.Start(psi); }
-            catch (Exception ex)
-            {
-                throw new InvalidOperationException("Python 3 est nécessaire pour lancer l’interface graphique. Installe Python 3 puis réessaie.", ex);
-            }
-        }
+        throw new InvalidDataException("Le pack ne contient pas le dossier SURVIVANT_Assets.");
     }
+
+    private static void CopyDirectory(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (var file in Directory.GetFiles(source))
+            File.Copy(file, Path.Combine(destination, Path.GetFileName(file)), true);
+        foreach (var directory in Directory.GetDirectories(source))
+            CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
+    }
+
+    private sealed record ReleasePackage(
+        int Version, string GameName, string GameUrl, string? GameDigest,
+        string AssetsUrl, string? AssetsDigest);
 }
