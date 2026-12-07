@@ -254,13 +254,34 @@ internal sealed class LauncherForm : Form
                 await DownloadVerifiedAsync(client, runtimeAsset.Value.Url, installer, runtimeAsset.Value.Digest);
                 string runtimeFolder = Path.GetDirectoryName(python)!;
                 Directory.CreateDirectory(runtimeFolder);
+                string pythonInstallLog = Path.Combine(downloadFolder, "python-install.log");
                 using var install = Process.Start(new ProcessStartInfo(installer,
-                    $"/quiet InstallAllUsers=1 TargetDir=\"{runtimeFolder}\" Include_launcher=0 Include_pip=0 Include_tcltk=1 Include_test=0 PrependPath=0")
+                    $"/quiet InstallAllUsers=1 TargetDir=\"{runtimeFolder}\" Include_launcher=0 Include_pip=0 Include_tcltk=1 Include_test=0 PrependPath=0 /log=\"{pythonInstallLog}\"")
                 { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
                 if (install is null) throw new InvalidOperationException("Impossible de démarrer l’installation de Python.");
                 await install.WaitForExitAsync();
-                if (install.ExitCode != 0 || !File.Exists(pythonw))
-                    throw new InvalidOperationException("L’installation du runtime Python a échoué (code " + install.ExitCode + ").");
+
+                // Selon le mode d'installation Python, les exécutables peuvent être placés
+                // dans un sous-dossier du TargetDir. Ne pas conclure à un échec sur le seul
+                // chemin racine : rechercher les deux exécutables dans le dossier du runtime.
+                string? installedPythonw = Directory.Exists(runtimeFolder)
+                    ? Directory.GetFiles(runtimeFolder, "pythonw.exe", SearchOption.AllDirectories).FirstOrDefault()
+                    : null;
+                string? installedPython = Directory.Exists(runtimeFolder)
+                    ? Directory.GetFiles(runtimeFolder, "python.exe", SearchOption.AllDirectories).FirstOrDefault()
+                    : null;
+
+                if (install.ExitCode != 0)
+                    throw new InvalidOperationException(
+                        "L’installation du runtime Python a échoué (code " + install.ExitCode + ").");
+                if (installedPythonw is null || installedPython is null)
+                    throw new InvalidOperationException(
+                        "L’installateur Python a renvoyé le code 0, mais python.exe/pythonw.exe restent introuvables dans " +
+                        runtimeFolder + ". Consulte le journal d’installation Python dans " +
+                        Path.Combine(downloadFolder, "python-install.log") + ".");
+
+                pythonw = installedPythonw;
+                python = installedPython;
             }
 
             SetStatus($"Lancement de SURVIVANT vg{package.Version}…");
