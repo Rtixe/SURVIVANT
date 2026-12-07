@@ -10,12 +10,11 @@ L'installateur demande les droits administrateur et installe le lanceur dans :
 
 `C:\Program Files\SURVIVANT`
 
-Au premier lancement, le lanceur doit récupérer automatiquement depuis les Releases GitHub :
-- l'archive de la dernière version stable `SURVIVANTvgN.zip` (vg86 ou supérieure) ;
-- `SURVIVANT_Assets_arcanum.zip`, les ressources partagées ;
-- `python-3.13.11-amd64.exe`, le runtime Python nécessaire au jeu.
+Le runtime Python est déjà publié avec Setup.exe et sera installé automatiquement si nécessaire.
 
-Aucun fichier de jeu ou pack de ressources ne doit être placé manuellement dans Téléchargements.
+**Important : l'installation complète n'est pas encore activée.** Le premier lancement attend la publication d'une Release stable contenant ensemble `SURVIVANTvg86.zip` et `SURVIVANT_Assets_arcanum.zip`. Ces deux archives ont été préparées et contrôlées localement, mais ne sont pas encore publiées sur GitHub.
+
+Aucun fichier de jeu ou pack de ressources ne doit être placé manuellement dans Téléchargements. Ne lance pas Setup tant que la Release vg86 complète n'est pas publiée.
 
 ## Architecture installée
 
