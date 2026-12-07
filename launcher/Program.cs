@@ -226,7 +226,7 @@ internal sealed class LauncherForm : Form
         string root = Path.Combine(_root, "SURVIVANT_Assets", "arcanum");
         return Directory.Exists(Path.Combine(root, "Monstres")) &&
                Directory.Exists(Path.Combine(root, "Compétences")) &&
-               Directory.Exists(Path.Combine(root, "Objets")) &&
+               Directory.Exists(Path.Combine(root, "objets")) &&
                Directory.Exists(Path.Combine(root, "01_Batiments_Facades_sprites_individuels")) &&
                File.Exists(Path.Combine(root, "inventaire_arcanum.png"));
     }
