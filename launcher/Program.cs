@@ -109,7 +109,7 @@ internal sealed class LauncherForm : Form
                 .SelectMany(release => release.GetProperty("assets").EnumerateArray()
                     .Where(asset => string.Equals(
                         asset.GetProperty("name").GetString(),
-                        "inventaire_arcanum.zip",
+                        "Asset.zip",
                         StringComparison.OrdinalIgnoreCase))
                     .Select(asset => new
                     {
@@ -165,7 +165,7 @@ internal sealed class LauncherForm : Form
 
             if (!HasAssets())
             {
-                string assetsArchive = Path.Combine(downloadFolder, "inventaire_arcanum.zip");
+                string assetsArchive = Path.Combine(downloadFolder, "Asset.zip");
                 SetStatus("Téléchargement des ressources Arcanum…");
                 await DownloadVerifiedAsync(client, package.AssetsUrl, assetsArchive, package.AssetsDigest);
                 string staging = Path.Combine(_root, "_temp", "assets_" + Guid.NewGuid().ToString("N"));
@@ -173,10 +173,11 @@ internal sealed class LauncherForm : Form
                 try
                 {
                     ExtractSafely(assetsArchive, staging);
-                    // inventaire_arcanum.zip contient directement les fichiers Arcanum.
-                    // On les installe dans le dossier d'assets attendu par le jeu.
+                    // Asset.zip peut contenir SURVIVANT_Assets/arcanum, un dossier
+                    // arcanum seul, ou directement les fichiers du pack.
                     string destination = Path.Combine(_root, "SURVIVANT_Assets", "arcanum");
-                    CopyDirectory(staging, destination);
+                    string payload = ResolveAssetPayload(staging);
+                    CopyDirectory(payload, destination);
                 }
                 finally
                 {
@@ -250,8 +251,9 @@ internal sealed class LauncherForm : Form
     private bool HasAssets()
     {
         string root = Path.Combine(_root, "SURVIVANT_Assets", "arcanum");
-        // L'archive inventaire_arcanum.zip est le minimum obligatoire pour lancer le jeu.
-        return File.Exists(Path.Combine(root, "inventaire_arcanum.png"));
+        // Vérifie que le pack a bien rempli le dossier partagé Arcanum.
+        return Directory.Exists(root) &&
+               Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Any();
     }
 
     private static bool HasLaunchFiles(string root) =>
@@ -334,6 +336,24 @@ internal sealed class LauncherForm : Form
                 return dir;
         }
         throw new InvalidDataException("Le pack ne contient pas le dossier SURVIVANT_Assets.");
+    }
+
+    private static string ResolveAssetPayload(string staging)
+    {
+        string shared = Path.Combine(staging, "SURVIVANT_Assets", "arcanum");
+        if (Directory.Exists(shared)) return shared;
+
+        foreach (var dir in Directory.GetDirectories(staging, "*", SearchOption.AllDirectories))
+        {
+            if (string.Equals(Path.GetFileName(dir), "arcanum", StringComparison.OrdinalIgnoreCase))
+                return dir;
+        }
+
+        if (Directory.GetFiles(staging).Length > 0) return staging;
+        var top = Directory.GetDirectories(staging);
+        if (top.Length == 1) return top[0];
+
+        throw new InvalidDataException("Asset.zip ne contient pas de dossier arcanum ni de fichiers de ressources identifiables.");
     }
 
     private static void CopyDirectory(string source, string destination)
