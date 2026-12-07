@@ -83,32 +83,57 @@ internal sealed class LauncherForm : Form
                             !r.GetProperty("prerelease").GetBoolean())
                 .ToArray();
 
-            var candidates = releases.SelectMany(release =>
-            {
-                var assets = release.GetProperty("assets").EnumerateArray().ToArray();
-                var game = assets.FirstOrDefault(a =>
-                    ParseVersion(a.GetProperty("name").GetString() ?? "") >= 86);
-                var pack = assets.FirstOrDefault(a => string.Equals(
-                    a.GetProperty("name").GetString(), "SURVIVANT_Assets_arcanum.zip",
-                    StringComparison.OrdinalIgnoreCase));
-                return game.ValueKind == JsonValueKind.Undefined ||
-                       pack.ValueKind == JsonValueKind.Undefined
-                    ? Array.Empty<ReleasePackage>()
-                    : new[] { new ReleasePackage(
-                        ParseVersion(game.GetProperty("name").GetString() ?? ""),
-                        game.GetProperty("name").GetString() ?? "",
-                        game.GetProperty("browser_download_url").GetString() ?? "",
-                        game.TryGetProperty("digest", out var gd) ? gd.GetString() : null,
-                        pack.GetProperty("browser_download_url").GetString() ?? "",
-                        pack.TryGetProperty("digest", out var pd) ? pd.GetString() : null) };
-            }).Where(x => x.Version >= 86).OrderByDescending(x => x.Version).ToArray();
+            // La version du jeu est toujours la plus haute version vgN publiée en Release stable.
+            // Aucun numéro minimal n'est imposé : le launcher suit les prochaines versions automatiquement.
+            var latestGame = releases
+                .SelectMany(release => release.GetProperty("assets").EnumerateArray()
+                    .Select(asset => new
+                    {
+                        Version = ParseVersion(asset.GetProperty("name").GetString() ?? ""),
+                        Name = asset.GetProperty("name").GetString() ?? "",
+                        Url = asset.GetProperty("browser_download_url").GetString() ?? "",
+                        Digest = asset.TryGetProperty("digest", out var gd) ? gd.GetString() : null,
+                        PublishedAt = release.GetProperty("published_at").GetDateTimeOffset()
+                    }))
+                .Where(x => x.Version >= 0 && !string.IsNullOrWhiteSpace(x.Url))
+                .OrderByDescending(x => x.Version)
+                .ThenByDescending(x => x.PublishedAt)
+                .FirstOrDefault();
 
-            if (candidates.Length == 0)
+            if (latestGame is null)
                 throw new InvalidDataException(
-                    "Aucune Release stable complète vg86+ trouvée sur GitHub. " +
-                    "La Release doit contenir SURVIVANTvgN.zip et SURVIVANT_Assets_arcanum.zip.");
+                    "Aucune version stable SURVIVANTvgN.zip n'a été trouvée dans les Releases GitHub.");
 
-            var package = candidates[0];
+            // Le pack de ressources peut être publié séparément de l'archive du jeu.
+            var latestAssets = releases
+                .SelectMany(release => release.GetProperty("assets").EnumerateArray()
+                    .Where(asset => string.Equals(
+                        asset.GetProperty("name").GetString(),
+                        "SURVIVANT_Assets_arcanum.zip",
+                        StringComparison.OrdinalIgnoreCase))
+                    .Select(asset => new
+                    {
+                        Url = asset.GetProperty("browser_download_url").GetString() ?? "",
+                        Digest = asset.TryGetProperty("digest", out var pd) ? pd.GetString() : null,
+                        PublishedAt = release.GetProperty("published_at").GetDateTimeOffset()
+                    }))
+                .Where(x => !string.IsNullOrWhiteSpace(x.Url))
+                .OrderByDescending(x => x.PublishedAt)
+                .FirstOrDefault();
+
+            if (latestAssets is null && !HasAssets())
+                throw new InvalidDataException(
+                    "La dernière version stable trouvée est SURVIVANT vg" + latestGame.Version +
+                    ", mais le pack SURVIVANT_Assets_arcanum.zip n'est publié dans aucune Release GitHub.");
+
+            var package = new ReleasePackage(
+                latestGame.Version,
+                latestGame.Name,
+                latestGame.Url,
+                latestGame.Digest,
+                latestAssets?.Url ?? "",
+                latestAssets?.Digest);
+
             string versionFolder = Path.Combine(_root, "Versions", "vg" + package.Version);
             string downloadFolder = Path.Combine(_root, "_telechargements");
             Directory.CreateDirectory(downloadFolder);
