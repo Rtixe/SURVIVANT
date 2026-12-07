@@ -264,15 +264,51 @@ internal sealed class LauncherForm : Form
                         runtimeFolder + ".");
             }
 
-            SetStatus($"Lancement de SURVIVANT vg{package.Version}…");
-            var psi = new ProcessStartInfo(pythonw)
+            // Utiliser python.exe (et non pythonw.exe) avec journalisation :
+            // pythonw masque les exceptions et faisait croire que le jeu avait démarré.
+            string logsFolder = Path.Combine(_root, "Logs");
+            Directory.CreateDirectory(logsFolder);
+            string launchLog = Path.Combine(logsFolder, $"demarrage-vg{package.Version}.log");
+            File.WriteAllText(launchLog,
+                $"Démarrage SURVIVANT vg{package.Version}{Environment.NewLine}" +
+                $"Python : {python}{Environment.NewLine}" +
+                $"Script : {Path.Combine(versionFolder, "Code", "interface.py")}{Environment.NewLine}" +
+                $"Dossier : {versionFolder}{Environment.NewLine}{Environment.NewLine}");
+
+            SetStatus($"Démarrage de SURVIVANT vg{package.Version}…");
+            var psi = new ProcessStartInfo(python)
             {
                 WorkingDirectory = versionFolder,
-                UseShellExecute = false
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
             };
+            psi.Environment["PYTHONUNBUFFERED"] = "1";
+            psi.Environment["PYTHONFAULTHANDLER"] = "1";
             psi.ArgumentList.Add(Path.Combine(versionFolder, "Code", "interface.py"));
-            Process.Start(psi);
-            SetStatus($"SURVIVANT vg{package.Version} a été lancé.");
+
+            var gameProcess = new Process { StartInfo = psi, EnableRaisingEvents = true };
+            gameProcess.OutputDataReceived += (_, e) =>
+            {
+                if (e.Data is not null)
+                    File.AppendAllText(launchLog, e.Data + Environment.NewLine);
+            };
+            gameProcess.ErrorDataReceived += (_, e) =>
+            {
+                if (e.Data is not null)
+                    File.AppendAllText(launchLog, "[ERREUR] " + e.Data + Environment.NewLine);
+            };
+            gameProcess.Exited += (_, _) =>
+            {
+                File.AppendAllText(launchLog,
+                    $"{Environment.NewLine}Processus Python terminé. Code : {gameProcess.ExitCode}{Environment.NewLine}");
+            };
+            if (!gameProcess.Start())
+                throw new InvalidOperationException("Windows n’a pas réussi à démarrer Python.");
+            gameProcess.BeginOutputReadLine();
+            gameProcess.BeginErrorReadLine();
+            SetStatus($"Processus SURVIVANT vg{package.Version} démarré. Journal : {launchLog}");
         }
         catch (Exception ex)
         {
