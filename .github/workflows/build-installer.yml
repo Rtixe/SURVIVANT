@@ -1,4 +1,4 @@
-name: Build SURVIVANT Setup
+name: Build and publish SURVIVANT Setup
 
 on:
   push:
@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -24,7 +24,7 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Publish launcher
+      - name: Publish self-contained launcher
         run: dotnet publish launcher/SURVIVANT.Launcher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
 
       - name: Install Inno Setup
@@ -38,12 +38,14 @@ jobs:
           if (!(Test-Path $iscc)) { throw "ISCC.exe introuvable : $iscc" }
           & $iscc installer/SURVIVANT.iss
           if ($LASTEXITCODE -ne 0) { throw "La compilation Inno Setup a échoué." }
-          if (!(Test-Path dist/setup_survivantv1.exe)) { throw "setup_survivantv1.exe n'a pas été créé." }
+          if (!(Test-Path dist/Setup.exe)) { throw "Setup.exe n'a pas été créé." }
 
-      - name: Upload installer artifact
-        uses: actions/upload-artifact@v4
+      - name: Publish the single-file installer on GitHub Releases
+        uses: softprops/action-gh-release@v2
         with:
-          name: setup_survivantv1
-          path: dist/setup_survivantv1.exe
-          if-no-files-found: error
-          retention-days: 30
+          tag_name: setup-latest
+          name: SURVIVANT — Installateur Windows
+          body: "Télécharge uniquement Setup.exe. Le programme récupère le jeu et les ressources depuis les Releases GitHub."
+          make_latest: false
+          files: dist/Setup.exe
+          overwrite_files: true
