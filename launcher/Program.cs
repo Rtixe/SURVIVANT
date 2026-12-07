@@ -20,7 +20,7 @@ internal sealed class LauncherForm : Form
 {
     private const string Repo = "Rtixe/SURVIVANT";
     private readonly string _root = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SURVIVANT");
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments), "SURVIVANT");
     private readonly string _downloads = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
     private readonly Label _status = new() { AutoSize = false, Width = 520, Height = 90 };
@@ -78,8 +78,11 @@ internal sealed class LauncherForm : Form
             }
 
             using var releasesDoc = JsonDocument.Parse(await releasesResponse.Content.ReadAsStringAsync());
-            var remote = releasesDoc.RootElement.EnumerateArray()
+            var stableReleases = releasesDoc.RootElement.EnumerateArray()
                 .Where(r => !r.GetProperty("draft").GetBoolean() && !r.GetProperty("prerelease").GetBoolean())
+                .ToArray();
+
+            var remote = stableReleases
                 .SelectMany(r => r.GetProperty("assets").EnumerateArray().Select(a => new
                 {
                     Version = ParseVersion(a.GetProperty("name").GetString() ?? ""),
@@ -90,6 +93,14 @@ internal sealed class LauncherForm : Form
                 .Where(a => a.Version >= 0 && a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(a => a.Version)
                 .FirstOrDefault();
+
+            var assetPack = stableReleases
+                .SelectMany(r => r.GetProperty("assets").EnumerateArray().Select(a => new
+                {
+                    Name = a.GetProperty("name").GetString() ?? "",
+                    Url = a.GetProperty("url").GetString() ?? ""
+                }))
+                .FirstOrDefault(a => string.Equals(a.Name, "SURVIVANT_Assets_arcanum.zip", StringComparison.OrdinalIgnoreCase));
 
             if (remote == null)
             {
@@ -159,6 +170,9 @@ internal sealed class LauncherForm : Form
                 if (Directory.Exists(staging)) Directory.Delete(staging, true);
             }
 
+            SetStatus("Vérification des ressources Arcanum partagées…");
+            await EnsureAssetsAsync(client, assetPack?.Url);
+
             SetStatus($"Lancement de SURVIVANT vg{chosenVersion}…");
             LaunchGame(versionFolder);
             SetStatus($"Le lancement de SURVIVANT vg{chosenVersion} a été demandé. Si le jeu ne s’ouvre pas, la fenêtre reste ici pour afficher les erreurs.");
@@ -185,6 +199,87 @@ internal sealed class LauncherForm : Form
     {
         var match = Regex.Match(name, @"SURVIVANTvg(\d+)", RegexOptions.IgnoreCase);
         return match.Success && int.TryParse(match.Groups[1].Value, out int n) ? n : -1;
+    }
+
+    private async Task EnsureAssetsAsync(HttpClient client, string? remoteAssetUrl)
+    {
+        string sharedAssets = Path.Combine(_root, "SURVIVANT_Assets", "arcanum");
+        bool assetsPresent =
+            Directory.Exists(Path.Combine(sharedAssets, "Monstres")) &&
+            Directory.Exists(Path.Combine(sharedAssets, "Compétences")) &&
+            Directory.Exists(Path.Combine(sharedAssets, "objets")) &&
+            Directory.Exists(Path.Combine(sharedAssets, "Images_nettoyees")) &&
+            Directory.Exists(Path.Combine(sharedAssets, "01_Batiments_Facades_sprites_individuels")) &&
+            File.Exists(Path.Combine(sharedAssets, "inventaire_arcanum.png"));
+
+        if (assetsPresent) return;
+
+        Directory.CreateDirectory(_downloads);
+        string localArchive = Path.Combine(_downloads, "SURVIVANT_Assets_arcanum.zip");
+        string archivePath;
+
+        if (File.Exists(localArchive))
+        {
+            archivePath = localArchive;
+            SetStatus("Installation du pack Arcanum déjà présent dans Téléchargements…");
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(remoteAssetUrl))
+                throw new FileNotFoundException(
+                    "Le pack SURVIVANT_Assets_arcanum.zip est absent de la Release GitHub et de Téléchargements. " +
+                    "Il doit être publié dans une Release stable pour que le lanceur puisse l'installer.");
+
+            archivePath = Path.Combine(_root, "Telechargements", "SURVIVANT_Assets_arcanum.zip");
+            Directory.CreateDirectory(Path.GetDirectoryName(archivePath)!);
+            SetStatus("Téléchargement des assets Arcanum partagés…");
+            using var request = new HttpRequestMessage(HttpMethod.Get, remoteAssetUrl);
+            request.Headers.Accept.Clear();
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
+            using var download = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+            if (!download.IsSuccessStatusCode)
+                throw new HttpRequestException($"Échec du téléchargement des assets GitHub ({(int)download.StatusCode}).");
+            await using var fs = new FileStream(archivePath, FileMode.Create, FileAccess.Write, FileShare.None);
+            await download.Content.CopyToAsync(fs);
+        }
+
+        string staging = Path.Combine(_root, "Temporaire", "assets_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(staging);
+        try
+        {
+            ExtractSafely(archivePath, staging);
+            string extractedRoot = ResolveGameRoot(staging);
+            string expectedRoot = Path.Combine(extractedRoot, "SURVIVANT_Assets", "arcanum");
+            if (!Directory.Exists(expectedRoot))
+                throw new InvalidDataException(
+                    "Le pack d'assets n'a pas la structure attendue : SURVIVANT_Assets/arcanum/.");
+
+            string destination = Path.Combine(_root, "SURVIVANT_Assets");
+            Directory.CreateDirectory(destination);
+            CopyDirectory(Path.Combine(extractedRoot, "SURVIVANT_Assets"), destination);
+        }
+        finally
+        {
+            if (Directory.Exists(staging)) Directory.Delete(staging, true);
+        }
+
+        if (!Directory.Exists(Path.Combine(sharedAssets, "Monstres")) ||
+            !Directory.Exists(Path.Combine(sharedAssets, "Compétences")) ||
+            !Directory.Exists(Path.Combine(sharedAssets, "objets")) ||
+            !File.Exists(Path.Combine(sharedAssets, "inventaire_arcanum.png")))
+            throw new InvalidDataException("Le pack Arcanum a été extrait, mais certains dossiers indispensables sont absents.");
+    }
+
+    private static void CopyDirectory(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (var file in Directory.GetFiles(source))
+        {
+            string target = Path.Combine(destination, Path.GetFileName(file));
+            File.Copy(file, target, true);
+        }
+        foreach (var directory in Directory.GetDirectories(source))
+            CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
     }
 
     private static void ExtractSafely(string zipPath, string destination)
@@ -215,8 +310,10 @@ internal sealed class LauncherForm : Form
     }
 
     private static bool HasLaunchFile(string root) =>
-        new[] { "SURVIVANT.exe", "survivant.exe", "survivant.py", "SURVIVANT.py", "main.py", "interface.py" }
-            .Any(name => File.Exists(Path.Combine(root, name)));
+        (File.Exists(Path.Combine(root, "Code", "interface.py")) ||
+         File.Exists(Path.Combine(root, "interface.py"))) &&
+        File.Exists(Path.Combine(root, "survivant.py")) &&
+        Directory.Exists(Path.Combine(root, "Data"));
 
     private static void LaunchGame(string root)
     {
@@ -231,8 +328,16 @@ internal sealed class LauncherForm : Form
         }
 
         // L’interface Tkinter est le point d’entrée graphique : elle doit passer avant le moteur terminal.
-        string? script = new[] { "interface.py", "Interface.py", "main.py", "survivant.py", "SURVIVANT.py" }
-            .Select(name => Path.Combine(root, name)).FirstOrDefault(File.Exists);
+        // vg84 place l'interface graphique et ses modules dans Code/.
+        // Ne jamais lancer survivant.py en premier : c'est le moteur terminal.
+        string? script = new[]
+        {
+            Path.Combine(root, "Code", "interface.py"),
+            Path.Combine(root, "Code", "Interface.py"),
+            Path.Combine(root, "interface.py"),
+            Path.Combine(root, "Interface.py"),
+            Path.Combine(root, "main.py")
+        }.FirstOrDefault(File.Exists);
         if (script == null) throw new FileNotFoundException("Fichier de démarrage introuvable.");
 
         var psi = new ProcessStartInfo("pyw")
