@@ -239,49 +239,29 @@ internal sealed class LauncherForm : Form
                     throw new InvalidDataException("Les assets de base n’ont pas tous été installés dans SURVIVANT_Assets\\arcanum.");
             }
 
-            string pythonw = Path.Combine(_root, "Runtime", "Python", "pythonw.exe");
-            string python = Path.Combine(_root, "Runtime", "Python", "python.exe");
-            if (!File.Exists(pythonw))
+            string runtimeFolder = Path.Combine(_root, "Runtime", "Python");
+            string pythonw = Path.Combine(runtimeFolder, "pythonw.exe");
+            string python = Path.Combine(runtimeFolder, "python.exe");
+            if (!File.Exists(pythonw) || !File.Exists(python))
             {
-                // Le runtime doit être fourni dans la même Release pour conserver une installation autonome.
+                // Le runtime complet est préparé pendant la compilation CI, puis distribué
+                // comme ZIP. Le PC utilisateur n'exécute donc aucun installateur Python.
                 var runtimeAsset = FindRuntimeAsset(releases);
                 if (runtimeAsset is null)
                     throw new FileNotFoundException(
-                        "Le runtime Python embarqué est absent de la Release GitHub. " +
-                        "Ajoute python-3.13.11-amd64.exe aux assets de la Release vg86.");
-                SetStatus("Téléchargement et installation du runtime Python…");
-                string installer = Path.Combine(downloadFolder, "python-3.13.11-amd64.exe");
-                await DownloadVerifiedAsync(client, runtimeAsset.Value.Url, installer, runtimeAsset.Value.Digest);
-                string runtimeFolder = Path.GetDirectoryName(python)!;
+                        "Le paquet SURVIVANT-Python-3.13.11-win64.zip est absent des Releases GitHub.");
+                SetStatus("Téléchargement du runtime Python…");
+                string runtimeArchive = Path.Combine(downloadFolder, "SURVIVANT-Python-3.13.11-win64.zip");
+                await DownloadVerifiedAsync(client, runtimeAsset.Value.Url, runtimeArchive, runtimeAsset.Value.Digest);
+                if (Directory.Exists(runtimeFolder)) Directory.Delete(runtimeFolder, true);
                 Directory.CreateDirectory(runtimeFolder);
-                string pythonInstallLog = Path.Combine(downloadFolder, "python-install.log");
-                using var install = Process.Start(new ProcessStartInfo(installer,
-                    $"/quiet InstallAllUsers=1 TargetDir=\"{runtimeFolder}\" Include_launcher=0 Include_pip=0 Include_tcltk=1 Include_test=0 PrependPath=0 /log=\"{pythonInstallLog}\"")
-                { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
-                if (install is null) throw new InvalidOperationException("Impossible de démarrer l’installation de Python.");
-                await install.WaitForExitAsync();
+                SetStatus("Extraction du runtime Python…");
+                ExtractSafely(runtimeArchive, runtimeFolder);
 
-                // Selon le mode d'installation Python, les exécutables peuvent être placés
-                // dans un sous-dossier du TargetDir. Ne pas conclure à un échec sur le seul
-                // chemin racine : rechercher les deux exécutables dans le dossier du runtime.
-                string? installedPythonw = Directory.Exists(runtimeFolder)
-                    ? Directory.GetFiles(runtimeFolder, "pythonw.exe", SearchOption.AllDirectories).FirstOrDefault()
-                    : null;
-                string? installedPython = Directory.Exists(runtimeFolder)
-                    ? Directory.GetFiles(runtimeFolder, "python.exe", SearchOption.AllDirectories).FirstOrDefault()
-                    : null;
-
-                if (install.ExitCode != 0)
-                    throw new InvalidOperationException(
-                        "L’installation du runtime Python a échoué (code " + install.ExitCode + ").");
-                if (installedPythonw is null || installedPython is null)
-                    throw new InvalidOperationException(
-                        "L’installateur Python a renvoyé le code 0, mais python.exe/pythonw.exe restent introuvables dans " +
-                        runtimeFolder + ". Consulte le journal d’installation Python dans " +
-                        Path.Combine(downloadFolder, "python-install.log") + ".");
-
-                pythonw = installedPythonw;
-                python = installedPython;
+                if (!File.Exists(pythonw) || !File.Exists(python))
+                    throw new InvalidDataException(
+                        "Le paquet Python téléchargé est incomplet : python.exe ou pythonw.exe est absent de " +
+                        runtimeFolder + ".");
             }
 
             SetStatus($"Lancement de SURVIVANT vg{package.Version}…");
@@ -355,7 +335,7 @@ internal sealed class LauncherForm : Form
         foreach (var asset in release.GetProperty("assets").EnumerateArray())
         {
             string name = asset.GetProperty("name").GetString() ?? "";
-            if (string.Equals(name, "python-3.13.11-amd64.exe", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(name, "SURVIVANT-Python-3.13.11-win64.zip", StringComparison.OrdinalIgnoreCase))
                 return (asset.GetProperty("browser_download_url").GetString() ?? "",
                     asset.TryGetProperty("digest", out var digest) ? digest.GetString() : null);
         }
