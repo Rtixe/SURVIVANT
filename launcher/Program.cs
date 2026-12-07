@@ -248,7 +248,13 @@ internal sealed class LauncherForm : Form
         try
         {
             ExtractSafely(archivePath, staging);
-            string extractedRoot = ResolveGameRoot(staging);
+            string extractedRoot = staging;
+            if (!Directory.Exists(Path.Combine(extractedRoot, "SURVIVANT_Assets", "arcanum")))
+            {
+                var wrapper = Directory.GetDirectories(staging)
+                    .FirstOrDefault(d => Directory.Exists(Path.Combine(d, "SURVIVANT_Assets", "arcanum")));
+                if (wrapper != null) extractedRoot = wrapper;
+            }
             string expectedRoot = Path.Combine(extractedRoot, "SURVIVANT_Assets", "arcanum");
             if (!Directory.Exists(expectedRoot))
                 throw new InvalidDataException(
