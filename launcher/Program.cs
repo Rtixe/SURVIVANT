@@ -121,10 +121,26 @@ internal sealed class LauncherForm : Form
                 .OrderByDescending(x => x.PublishedAt)
                 .FirstOrDefault();
 
-            if (latestAssets is null && !HasAssets())
-                throw new InvalidDataException(
-                    "La dernière version stable trouvée est SURVIVANT vg" + latestGame.Version +
-                    ", mais le pack inventaire_arcanum.zip n'est publié dans aucune Release GitHub.");
+            var latestInventory = releases
+                .SelectMany(release => release.GetProperty("assets").EnumerateArray()
+                    .Where(asset => string.Equals(
+                        asset.GetProperty("name").GetString(),
+                        "inventaire_arcanum.zip",
+                        StringComparison.OrdinalIgnoreCase))
+                    .Select(asset => new
+                    {
+                        Url = asset.GetProperty("browser_download_url").GetString() ?? "",
+                        Digest = asset.TryGetProperty("digest", out var id) ? id.GetString() : null,
+                        PublishedAt = release.GetProperty("published_at").GetDateTimeOffset()
+                    }))
+                .Where(x => !string.IsNullOrWhiteSpace(x.Url))
+                .OrderByDescending(x => x.PublishedAt)
+                .FirstOrDefault();
+
+            if (latestAssets is null && !HasGameAssetPacks())
+                throw new InvalidDataException("Asset.zip est introuvable dans les Releases GitHub.");
+            if (latestInventory is null && !HasInventoryAssets())
+                throw new InvalidDataException("inventaire_arcanum.zip est introuvable dans les Releases GitHub.");
 
             var package = new ReleasePackage(
                 latestGame.Version,
@@ -132,7 +148,9 @@ internal sealed class LauncherForm : Form
                 latestGame.Url,
                 latestGame.Digest,
                 latestAssets?.Url ?? "",
-                latestAssets?.Digest);
+                latestAssets?.Digest,
+                latestInventory?.Url ?? "",
+                latestInventory?.Digest);
 
             string versionFolder = Path.Combine(_root, "Versions", "vg" + package.Version);
             string downloadFolder = Path.Combine(_root, "_telechargements");
@@ -163,7 +181,7 @@ internal sealed class LauncherForm : Form
                 }
             }
 
-            if (!HasAssets())
+            if (!HasGameAssetPacks())
             {
                 string assetsArchive = Path.Combine(downloadFolder, "Asset.zip");
                 SetStatus("Téléchargement des ressources Arcanum…");
@@ -193,8 +211,32 @@ internal sealed class LauncherForm : Form
                 {
                     if (Directory.Exists(staging)) Directory.Delete(staging, true);
                 }
-                if (!HasAssets())
+                if (!HasGameAssetPacks())
                     throw new InvalidDataException("Asset.zip ne contient pas les dossiers Compétences, Monstres et objets après extraction.");
+            }
+
+            // Les ressources de base (HUD, inventaire, terrains, arbres et maison)
+            // sont un pack distinct. Elles doivent être extraites directement à la racine
+            // de SURVIVANT_Assets\\arcanum, car interface.py les charge depuis ce dossier.
+            if (!HasInventoryAssets())
+            {
+                string inventoryArchive = Path.Combine(downloadFolder, "inventaire_arcanum.zip");
+                SetStatus("Téléchargement des assets de l’interface et du monde…");
+                await DownloadVerifiedAsync(client, package.InventoryUrl, inventoryArchive, package.InventoryDigest);
+                string destination = Path.Combine(_root, "SURVIVANT_Assets", "arcanum");
+                string staging = Path.Combine(_root, "_temp", "inventory_" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(staging);
+                try
+                {
+                    ExtractSafely(inventoryArchive, staging);
+                    CopyDirectory(staging, destination);
+                }
+                finally
+                {
+                    if (Directory.Exists(staging)) Directory.Delete(staging, true);
+                }
+                if (!HasInventoryAssets())
+                    throw new InvalidDataException("Les assets de base n’ont pas tous été installés dans SURVIVANT_Assets\\arcanum.");
             }
 
             string pythonw = Path.Combine(_root, "Runtime", "Python", "pythonw.exe");
@@ -258,15 +300,25 @@ internal sealed class LauncherForm : Form
     private static bool IsValidGame(string folder) =>
         Directory.Exists(folder) && HasLaunchFiles(folder);
 
-    private bool HasAssets()
+    private bool HasGameAssetPacks()
     {
         string root = Path.Combine(_root, "SURVIVANT_Assets", "arcanum");
-        // Vérifie que le pack a bien rempli le dossier partagé Arcanum.
-        // Les anciennes installations pouvaient ne contenir que les ZIP imbriqués.
-        // On vérifie les dossiers réellement extraits avant de considérer le pack installé.
         return Directory.Exists(Path.Combine(root, "Compétences")) &&
                Directory.Exists(Path.Combine(root, "Monstres")) &&
                Directory.Exists(Path.Combine(root, "objets"));
+    }
+
+    private bool HasInventoryAssets()
+    {
+        string root = Path.Combine(_root, "SURVIVANT_Assets", "arcanum");
+        string[] requiredFiles =
+        [
+            "inventaire_arcanum.png", "barre_inventaire_arcanum.png", "hud_barre.png",
+            "vg5_segment_pv.png", "vg5_segment_mana.png", "arbre_iso.png", "maison.png",
+            "terrain_herbe.png", "terrain_terre.png", "terrain_chemin.png",
+            "mapping_icones.json"
+        ];
+        return requiredFiles.All(name => File.Exists(Path.Combine(root, name)));
     }
 
     private static bool HasLaunchFiles(string root) =>
@@ -380,5 +432,6 @@ internal sealed class LauncherForm : Form
 
     private sealed record ReleasePackage(
         int Version, string GameName, string GameUrl, string? GameDigest,
-        string AssetsUrl, string? AssetsDigest);
+        string AssetsUrl, string? AssetsDigest,
+        string InventoryUrl, string? InventoryDigest);
 }
