@@ -50,6 +50,10 @@ jobs:
           $process = Start-Process -FilePath "dist/python-installer.exe" -ArgumentList $arguments -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Installation Python dans le runner CI échouée : $($process.ExitCode)" }
           if (!(Test-Path "$runtime/python.exe") -or !(Test-Path "$runtime/pythonw.exe")) { throw "Le runtime CI ne contient pas python.exe et pythonw.exe." }
+          & "$runtime/python.exe" -m pip install --disable-pip-version-check --no-warn-script-location Pillow
+          if ($LASTEXITCODE -ne 0) { throw "Installation de Pillow dans le runtime Python échouée." }
+          & "$runtime/python.exe" -c "from PIL import Image, ImageTk; print('Pillow OK', Image.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw "Pillow ne fonctionne pas dans le runtime Python." }
           Compress-Archive -Path "$runtime/*" -DestinationPath "dist/SURVIVANT-Python-3.13.11-win64.zip" -CompressionLevel Optimal
           if (!(Test-Path "dist/SURVIVANT-Python-3.13.11-win64.zip")) { throw "Le ZIP du runtime Python n'a pas été créé." }
 
