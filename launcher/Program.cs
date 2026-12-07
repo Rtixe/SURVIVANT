@@ -173,18 +173,28 @@ internal sealed class LauncherForm : Form
                 try
                 {
                     ExtractSafely(assetsArchive, staging);
-                    // Asset.zip peut contenir SURVIVANT_Assets/arcanum, un dossier
-                    // arcanum seul, ou directement les fichiers du pack.
+                    // Asset.zip peut contenir directement les ressources ou des archives
+                    // séparées (Compétences.zip, Monstres.zip, objets.zip).
+                    // Dans ce dernier cas, il faut aussi extraire ces archives imbriquées.
                     string destination = Path.Combine(_root, "SURVIVANT_Assets", "arcanum");
-                    string payload = ResolveAssetPayload(staging);
-                    CopyDirectory(payload, destination);
+                    string[] nestedArchives = Directory.GetFiles(staging, "*.zip", SearchOption.AllDirectories);
+                    if (nestedArchives.Length > 0)
+                    {
+                        foreach (string nestedArchive in nestedArchives)
+                            ExtractSafely(nestedArchive, destination);
+                    }
+                    else
+                    {
+                        string payload = ResolveAssetPayload(staging);
+                        CopyDirectory(payload, destination);
+                    }
                 }
                 finally
                 {
                     if (Directory.Exists(staging)) Directory.Delete(staging, true);
                 }
                 if (!HasAssets())
-                    throw new InvalidDataException("Le pack téléchargé ne contient pas les ressources Arcanum indispensables.");
+                    throw new InvalidDataException("Asset.zip ne contient pas les dossiers Compétences, Monstres et objets après extraction.");
             }
 
             string pythonw = Path.Combine(_root, "Runtime", "Python", "pythonw.exe");
@@ -252,8 +262,11 @@ internal sealed class LauncherForm : Form
     {
         string root = Path.Combine(_root, "SURVIVANT_Assets", "arcanum");
         // Vérifie que le pack a bien rempli le dossier partagé Arcanum.
-        return Directory.Exists(root) &&
-               Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Any();
+        // Les anciennes installations pouvaient ne contenir que les ZIP imbriqués.
+        // On vérifie les dossiers réellement extraits avant de considérer le pack installé.
+        return Directory.Exists(Path.Combine(root, "Compétences")) &&
+               Directory.Exists(Path.Combine(root, "Monstres")) &&
+               Directory.Exists(Path.Combine(root, "objets"));
     }
 
     private static bool HasLaunchFiles(string root) =>
