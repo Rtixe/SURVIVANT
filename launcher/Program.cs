@@ -137,10 +137,29 @@ internal sealed class LauncherForm : Form
                 .OrderByDescending(x => x.PublishedAt)
                 .FirstOrDefault();
 
+            // Pack de bâtiments Arcanum, publié séparément dans la Release vg86.
+            var latestBuildings = releases
+                .SelectMany(release => release.GetProperty("assets").EnumerateArray()
+                    .Where(asset => string.Equals(
+                        asset.GetProperty("name").GetString(),
+                        "01_Batiments_Facades_sprites_individuels.zip",
+                        StringComparison.OrdinalIgnoreCase))
+                    .Select(asset => new
+                    {
+                        Url = asset.GetProperty("browser_download_url").GetString() ?? "",
+                        Digest = asset.TryGetProperty("digest", out var bd) ? bd.GetString() : null,
+                        PublishedAt = release.GetProperty("published_at").GetDateTimeOffset()
+                    }))
+                .Where(x => !string.IsNullOrWhiteSpace(x.Url))
+                .OrderByDescending(x => x.PublishedAt)
+                .FirstOrDefault();
+
             if (latestAssets is null && !HasGameAssetPacks())
                 throw new InvalidDataException("Asset.zip est introuvable dans les Releases GitHub.");
             if (latestInventory is null && !HasInventoryAssets())
                 throw new InvalidDataException("inventaire_arcanum.zip est introuvable dans les Releases GitHub.");
+            if (latestBuildings is null && !HasBuildingAssets())
+                throw new InvalidDataException("01_Batiments_Facades_sprites_individuels.zip est introuvable dans les Releases GitHub.");
 
             var package = new ReleasePackage(
                 latestGame.Version,
@@ -150,7 +169,9 @@ internal sealed class LauncherForm : Form
                 latestAssets?.Url ?? "",
                 latestAssets?.Digest,
                 latestInventory?.Url ?? "",
-                latestInventory?.Digest);
+                latestInventory?.Digest,
+                latestBuildings?.Url ?? "",
+                latestBuildings?.Digest);
 
             string versionFolder = Path.Combine(_root, "Versions", "vg" + package.Version);
             string downloadFolder = Path.Combine(_root, "_telechargements");
@@ -237,6 +258,30 @@ internal sealed class LauncherForm : Form
                 }
                 if (!HasInventoryAssets())
                     throw new InvalidDataException("Les assets de base n’ont pas tous été installés dans SURVIVANT_Assets\\arcanum.");
+            }
+
+            // Les bâtiments sont installés dans le dossier partagé attendu par interface.py.
+            if (!HasBuildingAssets())
+            {
+                string buildingsArchive = Path.Combine(downloadFolder, "01_Batiments_Facades_sprites_individuels.zip");
+                SetStatus("Téléchargement des bâtiments Arcanum…");
+                await DownloadVerifiedAsync(client, package.BuildingsUrl, buildingsArchive, package.BuildingsDigest);
+                string staging = Path.Combine(_root, "_temp", "buildings_" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(staging);
+                try
+                {
+                    ExtractSafely(buildingsArchive, staging);
+                    string source = FindNamedDirectory(staging, "01_Batiments_Facades_sprites_individuels")
+                        ?? throw new InvalidDataException("Le ZIP des bâtiments ne contient pas le dossier attendu.");
+                    string destination = Path.Combine(_root, "SURVIVANT_Assets", "arcanum", "01_Batiments_Facades_sprites_individuels");
+                    CopyDirectory(source, destination);
+                }
+                finally
+                {
+                    if (Directory.Exists(staging)) Directory.Delete(staging, true);
+                }
+                if (!HasBuildingAssets())
+                    throw new InvalidDataException("Le pack des bâtiments a été extrait, mais les neuf sprites requis restent introuvables.");
             }
 
             string runtimeFolder = Path.Combine(_root, "Runtime", "Python");
@@ -343,6 +388,32 @@ internal sealed class LauncherForm : Form
         return Directory.Exists(Path.Combine(root, "Compétences")) &&
                Directory.Exists(Path.Combine(root, "Monstres")) &&
                Directory.Exists(Path.Combine(root, "objets"));
+    }
+
+    private bool HasBuildingAssets()
+    {
+        string root = Path.Combine(_root, "SURVIVANT_Assets", "arcanum", "01_Batiments_Facades_sprites_individuels");
+        string[] requiredFiles =
+        [
+            Path.Combine("bakery_AA_tileset_2", "bakery_AA_tileset_2_001.png"),
+            Path.Combine("barracks_light_AA_tileset_2", "barracks_light_AA_tileset_2_001.png"),
+            Path.Combine("chapel_AA_tileset_1_2", "chapel_AA_tileset_1_2_001.png"),
+            Path.Combine("foresters_lodge_AA_tileset_1_2", "foresters_lodge_AA_tileset_1_2_001.png"),
+            Path.Combine("half_timbered_house_AA_tileset_1_2", "half_timbered_house_AA_tileset_1_2_001.png"),
+            Path.Combine("market_place_AA_tileset_2", "market_place_AA_tileset_2_001.png"),
+            Path.Combine("pub_AA_tileset_2", "pub_AA_tileset_2_002.png"),
+            Path.Combine("smithy_AA_tileset_2", "smithy_AA_tileset_2_001.png"),
+            Path.Combine("windmill_tileset_AA_2", "windmill_tileset_AA_2_002.png")
+        ];
+        return requiredFiles.All(name => File.Exists(Path.Combine(root, name)));
+    }
+
+    private static string? FindNamedDirectory(string root, string name)
+    {
+        if (string.Equals(Path.GetFileName(root), name, StringComparison.OrdinalIgnoreCase))
+            return root;
+        return Directory.GetDirectories(root, "*", SearchOption.AllDirectories)
+            .FirstOrDefault(dir => string.Equals(Path.GetFileName(dir), name, StringComparison.OrdinalIgnoreCase));
     }
 
     private bool HasInventoryAssets()
@@ -470,5 +541,6 @@ internal sealed class LauncherForm : Form
     private sealed record ReleasePackage(
         int Version, string GameName, string GameUrl, string? GameDigest,
         string AssetsUrl, string? AssetsDigest,
-        string InventoryUrl, string? InventoryDigest);
+        string InventoryUrl, string? InventoryDigest,
+        string BuildingsUrl, string? BuildingsDigest);
 }
