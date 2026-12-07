@@ -40,12 +40,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "La compilation Inno Setup a échoué." }
           if (!(Test-Path dist/Setup.exe)) { throw "Setup.exe n'a pas été créé." }
 
-      - name: Publish the single-file installer on GitHub Releases
+      - name: Download official Python runtime for the launcher
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Invoke-WebRequest -Uri "https://www.python.org/ftp/python/3.13.11/python-3.13.11-amd64.exe" -OutFile "dist/python-3.13.11-amd64.exe"
+          if (!(Test-Path "dist/python-3.13.11-amd64.exe")) { throw "Runtime Python introuvable." }
+
+      - name: Publish Setup and Python runtime on GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: setup-latest
           name: SURVIVANT — Installateur Windows
-          body: "Télécharge uniquement Setup.exe. Le programme récupère le jeu et les ressources depuis les Releases GitHub."
+          body: "Télécharge uniquement Setup.exe. Le lanceur récupère ensuite le jeu, les ressources et le runtime Python depuis les Releases GitHub."
           make_latest: false
-          files: dist/Setup.exe
+          files: |
+            dist/Setup.exe
+            dist/python-3.13.11-amd64.exe
           overwrite_files: true
