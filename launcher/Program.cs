@@ -406,7 +406,9 @@ internal sealed class LauncherForm : Form
         var top = Directory.GetDirectories(staging);
         if (top.Length == 1) return top[0];
 
-        throw new InvalidDataException("Asset.zip ne contient pas de dossier arcanum ni de fichiers de ressources identifiables.");
+        // Plusieurs dossiers de ressources à la racine sont également valides :
+        // on conserve leur arborescence plutôt que de refuser un pack inconnu.
+        return staging;
     }
 
     private static void CopyDirectory(string source, string destination)
