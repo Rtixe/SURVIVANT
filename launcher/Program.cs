@@ -83,105 +83,56 @@ internal sealed class LauncherForm : Form
                             !r.GetProperty("prerelease").GetBoolean())
                 .ToArray();
 
-            // La version du jeu est toujours la plus haute version vgN publiée en Release stable.
-            // Aucun numéro minimal n'est imposé : le launcher suit les prochaines versions automatiquement.
-            var latestGame = releases
-                .SelectMany(release => release.GetProperty("assets").EnumerateArray()
-                    .Select(asset => new
-                    {
-                        Version = ParseVersion(asset.GetProperty("name").GetString() ?? ""),
-                        Name = asset.GetProperty("name").GetString() ?? "",
-                        Url = asset.GetProperty("browser_download_url").GetString() ?? "",
-                        Digest = asset.TryGetProperty("digest", out var gd) ? gd.GetString() : null,
-                        PublishedAt = release.GetProperty("published_at").GetDateTimeOffset()
-                    }))
-                .Where(x => x.Version >= 0 && !string.IsNullOrWhiteSpace(x.Url))
+            // Les ressources sont publiées dans la release vg86. On lit sa liste réelle
+            // à chaque lancement : aucun nom d'archive d'assets n'est codé en dur.
+            var resourceRelease = releases.FirstOrDefault(r =>
+                string.Equals(r.GetProperty("tag_name").GetString(), "vg86", StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidDataException("La release de ressources vg86 est introuvable.");
+
+            var releaseAssets = resourceRelease.GetProperty("assets").EnumerateArray().ToArray();
+            var latestGame = releaseAssets
+                .Select(asset => new
+                {
+                    Version = ParseVersion(asset.GetProperty("name").GetString() ?? ""),
+                    Name = asset.GetProperty("name").GetString() ?? "",
+                    Url = asset.GetProperty("browser_download_url").GetString() ?? "",
+                    Digest = asset.TryGetProperty("digest", out var gd) ? gd.GetString() : null
+                })
+                .Where(x => x.Version >= 0 &&
+                            x.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
+                            !string.IsNullOrWhiteSpace(x.Url))
                 .OrderByDescending(x => x.Version)
-                .ThenByDescending(x => x.PublishedAt)
                 .FirstOrDefault();
 
             if (latestGame is null)
-                throw new InvalidDataException(
-                    "Aucune version stable SURVIVANTvgN.zip n'a été trouvée dans les Releases GitHub.");
+                throw new InvalidDataException("Aucune archive SURVIVANTvgN.zip n'est présente dans la release vg86.");
 
-            // Le pack de ressources peut être publié séparément de l'archive du jeu.
-            var latestAssets = releases
-                .SelectMany(release => release.GetProperty("assets").EnumerateArray()
-                    .Where(asset => string.Equals(
-                        asset.GetProperty("name").GetString(),
-                        "Asset.zip",
-                        StringComparison.OrdinalIgnoreCase))
-                    .Select(asset => new
-                    {
-                        Url = asset.GetProperty("browser_download_url").GetString() ?? "",
-                        Digest = asset.TryGetProperty("digest", out var pd) ? pd.GetString() : null,
-                        PublishedAt = release.GetProperty("published_at").GetDateTimeOffset()
-                    }))
-                .Where(x => !string.IsNullOrWhiteSpace(x.Url))
-                .OrderByDescending(x => x.PublishedAt)
-                .FirstOrDefault();
+            // Tous les autres fichiers de la release sont des ressources : on exclut
+            // toutes les anciennes archives du jeu, puis on traite chaque asset découvert.
+            var resourceAssets = releaseAssets
+                .Select(asset => new
+                {
+                    Name = asset.GetProperty("name").GetString() ?? "",
+                    Url = asset.GetProperty("browser_download_url").GetString() ?? "",
+                    Digest = asset.TryGetProperty("digest", out var rd) ? rd.GetString() : null,
+                    Size = asset.TryGetProperty("size", out var sz) ? sz.GetInt64() : 0L
+                })
+                .Where(x => ParseVersion(x.Name) < 0 &&
+                            !string.IsNullOrWhiteSpace(x.Url) &&
+                            !string.IsNullOrWhiteSpace(x.Name))
+                .ToArray();
 
-            var latestInventory = releases
-                .SelectMany(release => release.GetProperty("assets").EnumerateArray()
-                    .Where(asset => string.Equals(
-                        asset.GetProperty("name").GetString(),
-                        "inventaire_arcanum.zip",
-                        StringComparison.OrdinalIgnoreCase))
-                    .Select(asset => new
-                    {
-                        Url = asset.GetProperty("browser_download_url").GetString() ?? "",
-                        Digest = asset.TryGetProperty("digest", out var id) ? id.GetString() : null,
-                        PublishedAt = release.GetProperty("published_at").GetDateTimeOffset()
-                    }))
-                .Where(x => !string.IsNullOrWhiteSpace(x.Url))
-                .OrderByDescending(x => x.PublishedAt)
-                .FirstOrDefault();
-
-            // Pack de bâtiments Arcanum, publié séparément dans la Release vg86.
-            var latestBuildings = releases
-                .SelectMany(release => release.GetProperty("assets").EnumerateArray()
-                    .Where(asset => string.Equals(
-                        asset.GetProperty("name").GetString(),
-                        "01_Batiments_Facades_sprites_individuels.zip",
-                        StringComparison.OrdinalIgnoreCase))
-                    .Select(asset => new
-                    {
-                        Url = asset.GetProperty("browser_download_url").GetString() ?? "",
-                        Digest = asset.TryGetProperty("digest", out var bd) ? bd.GetString() : null,
-                        PublishedAt = release.GetProperty("published_at").GetDateTimeOffset()
-                    }))
-                .Where(x => !string.IsNullOrWhiteSpace(x.Url))
-                .OrderByDescending(x => x.PublishedAt)
-                .FirstOrDefault();
-
-            if (latestAssets is null && !HasGameAssetPacks())
-                throw new InvalidDataException("Asset.zip est introuvable dans les Releases GitHub.");
-            if (latestInventory is null && !HasInventoryAssets())
-                throw new InvalidDataException("inventaire_arcanum.zip est introuvable dans les Releases GitHub.");
-            if (latestBuildings is null && !HasBuildingAssets())
-                throw new InvalidDataException("01_Batiments_Facades_sprites_individuels.zip est introuvable dans les Releases GitHub.");
-
-            var package = new ReleasePackage(
-                latestGame.Version,
-                latestGame.Name,
-                latestGame.Url,
-                latestGame.Digest,
-                latestAssets?.Url ?? "",
-                latestAssets?.Digest,
-                latestInventory?.Url ?? "",
-                latestInventory?.Digest,
-                latestBuildings?.Url ?? "",
-                latestBuildings?.Digest);
-
-            string versionFolder = Path.Combine(_root, "Versions", "vg" + package.Version);
+            string versionFolder = Path.Combine(_root, "Versions", "vg" + latestGame.Version);
             string downloadFolder = Path.Combine(_root, "_telechargements");
+            string assetRoot = Path.Combine(_root, "SURVIVANT_Assets", "arcanum");
             Directory.CreateDirectory(downloadFolder);
+            Directory.CreateDirectory(assetRoot);
 
             if (!IsValidGame(versionFolder))
             {
-                string gameArchive = Path.Combine(downloadFolder, package.GameName);
-                SetStatus($"Téléchargement de SURVIVANT vg{package.Version}…");
-                await DownloadVerifiedAsync(client, package.GameUrl, gameArchive, package.GameDigest);
+                string gameArchive = Path.Combine(downloadFolder, latestGame.Name);
+                SetStatus($"Téléchargement de SURVIVANT vg{latestGame.Version}…");
+                await DownloadVerifiedAsync(client, latestGame.Url, gameArchive, latestGame.Digest);
 
                 string staging = Path.Combine(_root, "_temp", Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(staging);
@@ -190,7 +141,7 @@ internal sealed class LauncherForm : Form
                     ExtractSafely(gameArchive, staging);
                     string gameRoot = ResolveGameRoot(staging);
                     if (!HasLaunchFiles(gameRoot))
-                        throw new InvalidDataException("L’archive vg" + package.Version +
+                        throw new InvalidDataException("L’archive vg" + latestGame.Version +
                             " ne contient pas Code/interface.py, survivant.py et Data.");
                     if (Directory.Exists(versionFolder)) Directory.Delete(versionFolder, true);
                     Directory.CreateDirectory(Path.GetDirectoryName(versionFolder)!);
@@ -202,87 +153,63 @@ internal sealed class LauncherForm : Form
                 }
             }
 
-            if (!HasGameAssetPacks())
+            // Le manifeste évite de retélécharger les packs inchangés à chaque lancement.
+            // Un nouvel asset ajouté à vg86 ou un fichier modifié est détecté automatiquement.
+            string manifestPath = Path.Combine(_root, "AssetsManifest.json");
+            var installedAssets = File.Exists(manifestPath)
+                ? JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(manifestPath))
+                    ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var asset in resourceAssets)
             {
-                string assetsArchive = Path.Combine(downloadFolder, "Asset.zip");
-                SetStatus("Téléchargement des ressources Arcanum…");
-                await DownloadVerifiedAsync(client, package.AssetsUrl, assetsArchive, package.AssetsDigest);
-                string staging = Path.Combine(_root, "_temp", "assets_" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(staging);
-                try
+                string fingerprint = asset.Digest ?? (asset.Name + ":" + asset.Size);
+                if (installedAssets.TryGetValue(asset.Name, out string? installedFingerprint) &&
+                    string.Equals(installedFingerprint, fingerprint, StringComparison.Ordinal) &&
+                    Directory.Exists(assetRoot))
+                    continue;
+
+                string assetPath = Path.Combine(downloadFolder, asset.Name);
+                SetStatus($"Téléchargement de la ressource {asset.Name}…");
+                await DownloadVerifiedAsync(client, asset.Url, assetPath, asset.Digest);
+
+                // Les ZIP sont extraits dans le dossier partagé Arcanum. Les ZIP
+                // imbriqués (présents dans Asset.zip) sont eux aussi extraits.
+                // Les autres fichiers de la release sont téléchargés et conservés dans
+                // _telechargements, sans leur inventer une destination.
+                if (asset.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                 {
-                    ExtractSafely(assetsArchive, staging);
-                    // Asset.zip peut contenir directement les ressources ou des archives
-                    // séparées (Compétences.zip, Monstres.zip, objets.zip).
-                    // Dans ce dernier cas, il faut aussi extraire ces archives imbriquées.
-                    string destination = Path.Combine(_root, "SURVIVANT_Assets", "arcanum");
-                    string[] nestedArchives = Directory.GetFiles(staging, "*.zip", SearchOption.AllDirectories);
-                    if (nestedArchives.Length > 0)
+                    string staging = Path.Combine(_root, "_temp", "asset_" + Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(staging);
+                    try
                     {
-                        foreach (string nestedArchive in nestedArchives)
-                            ExtractSafely(nestedArchive, destination);
+                        ExtractSafely(assetPath, staging);
+                        string[] nestedArchives = Directory.GetFiles(staging, "*.zip", SearchOption.AllDirectories);
+                        if (nestedArchives.Length > 0)
+                        {
+                            foreach (string nestedArchive in nestedArchives)
+                                ExtractSafely(nestedArchive, assetRoot);
+                            CopyDirectory(staging, assetRoot);
+                        }
+                        else
+                        {
+                            string payload = ResolveAssetPayload(staging);
+                            CopyDirectory(payload, assetRoot);
+                        }
                     }
-                    else
+                    finally
                     {
-                        string payload = ResolveAssetPayload(staging);
-                        CopyDirectory(payload, destination);
+                        if (Directory.Exists(staging)) Directory.Delete(staging, true);
                     }
                 }
-                finally
-                {
-                    if (Directory.Exists(staging)) Directory.Delete(staging, true);
-                }
-                if (!HasGameAssetPacks())
-                    throw new InvalidDataException("Asset.zip ne contient pas les dossiers Compétences, Monstres et objets après extraction.");
+
+                installedAssets[asset.Name] = fingerprint;
+                File.WriteAllText(manifestPath, JsonSerializer.Serialize(installedAssets,
+                    new JsonSerializerOptions { WriteIndented = true }));
             }
 
-            // Les ressources de base (HUD, inventaire, terrains, arbres et maison)
-            // sont un pack distinct. Elles doivent être extraites directement à la racine
-            // de SURVIVANT_Assets\\arcanum, car interface.py les charge depuis ce dossier.
-            if (!HasInventoryAssets())
-            {
-                string inventoryArchive = Path.Combine(downloadFolder, "inventaire_arcanum.zip");
-                SetStatus("Téléchargement des assets de l’interface et du monde…");
-                await DownloadVerifiedAsync(client, package.InventoryUrl, inventoryArchive, package.InventoryDigest);
-                string destination = Path.Combine(_root, "SURVIVANT_Assets", "arcanum");
-                string staging = Path.Combine(_root, "_temp", "inventory_" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(staging);
-                try
-                {
-                    ExtractSafely(inventoryArchive, staging);
-                    CopyDirectory(staging, destination);
-                }
-                finally
-                {
-                    if (Directory.Exists(staging)) Directory.Delete(staging, true);
-                }
-                if (!HasInventoryAssets())
-                    throw new InvalidDataException("Les assets de base n’ont pas tous été installés dans SURVIVANT_Assets\\arcanum.");
-            }
-
-            // Les bâtiments sont installés dans le dossier partagé attendu par interface.py.
-            if (!HasBuildingAssets())
-            {
-                string buildingsArchive = Path.Combine(downloadFolder, "01_Batiments_Facades_sprites_individuels.zip");
-                SetStatus("Téléchargement des bâtiments Arcanum…");
-                await DownloadVerifiedAsync(client, package.BuildingsUrl, buildingsArchive, package.BuildingsDigest);
-                string staging = Path.Combine(_root, "_temp", "buildings_" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(staging);
-                try
-                {
-                    ExtractSafely(buildingsArchive, staging);
-                    string source = FindNamedDirectory(staging, "01_Batiments_Facades_sprites_individuels")
-                        ?? throw new InvalidDataException("Le ZIP des bâtiments ne contient pas le dossier attendu.");
-                    string destination = Path.Combine(_root, "SURVIVANT_Assets", "arcanum", "01_Batiments_Facades_sprites_individuels");
-                    CopyDirectory(source, destination);
-                }
-                finally
-                {
-                    if (Directory.Exists(staging)) Directory.Delete(staging, true);
-                }
-                if (!HasBuildingAssets())
-                    throw new InvalidDataException("Le pack des bâtiments a été extrait, mais les neuf sprites requis restent introuvables.");
-            }
+            if (!Directory.EnumerateFileSystemEntries(assetRoot, "*", SearchOption.AllDirectories).Any())
+                throw new InvalidDataException("Aucune ressource n’a été installée depuis la release vg86.");
 
             string runtimeFolder = Path.Combine(_root, "Runtime", "Python");
             string pythonw = Path.Combine(runtimeFolder, "pythonw.exe");
@@ -381,53 +308,6 @@ internal sealed class LauncherForm : Form
 
     private static bool IsValidGame(string folder) =>
         Directory.Exists(folder) && HasLaunchFiles(folder);
-
-    private bool HasGameAssetPacks()
-    {
-        string root = Path.Combine(_root, "SURVIVANT_Assets", "arcanum");
-        return Directory.Exists(Path.Combine(root, "Compétences")) &&
-               Directory.Exists(Path.Combine(root, "Monstres")) &&
-               Directory.Exists(Path.Combine(root, "objets"));
-    }
-
-    private bool HasBuildingAssets()
-    {
-        string root = Path.Combine(_root, "SURVIVANT_Assets", "arcanum", "01_Batiments_Facades_sprites_individuels");
-        string[] requiredFiles =
-        [
-            Path.Combine("bakery_AA_tileset_2", "bakery_AA_tileset_2_001.png"),
-            Path.Combine("barracks_light_AA_tileset_2", "barracks_light_AA_tileset_2_001.png"),
-            Path.Combine("chapel_AA_tileset_1_2", "chapel_AA_tileset_1_2_001.png"),
-            Path.Combine("foresters_lodge_AA_tileset_1_2", "foresters_lodge_AA_tileset_1_2_001.png"),
-            Path.Combine("half_timbered_house_AA_tileset_1_2", "half_timbered_house_AA_tileset_1_2_001.png"),
-            Path.Combine("market_place_AA_tileset_2", "market_place_AA_tileset_2_001.png"),
-            Path.Combine("pub_AA_tileset_2", "pub_AA_tileset_2_002.png"),
-            Path.Combine("smithy_AA_tileset_2", "smithy_AA_tileset_2_001.png"),
-            Path.Combine("windmill_tileset_AA_2", "windmill_tileset_AA_2_002.png")
-        ];
-        return requiredFiles.All(name => File.Exists(Path.Combine(root, name)));
-    }
-
-    private static string? FindNamedDirectory(string root, string name)
-    {
-        if (string.Equals(Path.GetFileName(root), name, StringComparison.OrdinalIgnoreCase))
-            return root;
-        return Directory.GetDirectories(root, "*", SearchOption.AllDirectories)
-            .FirstOrDefault(dir => string.Equals(Path.GetFileName(dir), name, StringComparison.OrdinalIgnoreCase));
-    }
-
-    private bool HasInventoryAssets()
-    {
-        string root = Path.Combine(_root, "SURVIVANT_Assets", "arcanum");
-        string[] requiredFiles =
-        [
-            "inventaire_arcanum.png", "barre_inventaire_arcanum.png", "hud_barre.png",
-            "vg5_segment_pv.png", "vg5_segment_mana.png", "arbre_iso.png", "maison.png",
-            "terrain_herbe.png", "terrain_terre.png", "terrain_chemin.png",
-            "mapping_icones.json"
-        ];
-        return requiredFiles.All(name => File.Exists(Path.Combine(root, name)));
-    }
 
     private static bool HasLaunchFiles(string root) =>
         File.Exists(Path.Combine(root, "Code", "interface.py")) &&
@@ -533,14 +413,13 @@ internal sealed class LauncherForm : Form
     {
         Directory.CreateDirectory(destination);
         foreach (var file in Directory.GetFiles(source))
+        {
+            if (Path.GetExtension(file).Equals(".zip", StringComparison.OrdinalIgnoreCase))
+                continue;
             File.Copy(file, Path.Combine(destination, Path.GetFileName(file)), true);
+        }
         foreach (var directory in Directory.GetDirectories(source))
             CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
     }
 
-    private sealed record ReleasePackage(
-        int Version, string GameName, string GameUrl, string? GameDigest,
-        string AssetsUrl, string? AssetsDigest,
-        string InventoryUrl, string? InventoryDigest,
-        string BuildingsUrl, string? BuildingsDigest);
 }
