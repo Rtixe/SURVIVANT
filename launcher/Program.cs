@@ -86,8 +86,9 @@ internal sealed class LauncherForm : Form
             // Les ressources sont publiées dans la release vg86. On lit sa liste réelle
             // à chaque lancement : aucun nom d'archive d'assets n'est codé en dur.
             var resourceRelease = releases.FirstOrDefault(r =>
-                string.Equals(r.GetProperty("tag_name").GetString(), "vg86", StringComparison.OrdinalIgnoreCase))
-                ?? throw new InvalidDataException("La release de ressources vg86 est introuvable.");
+                string.Equals(r.GetProperty("tag_name").GetString(), "vg86", StringComparison.OrdinalIgnoreCase));
+            if (resourceRelease.ValueKind == JsonValueKind.Undefined)
+                throw new InvalidDataException("La release de ressources vg86 est introuvable.");
 
             var releaseAssets = resourceRelease.GetProperty("assets").EnumerateArray().ToArray();
             var latestGame = releases
