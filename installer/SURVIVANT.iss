@@ -2,6 +2,7 @@
 #define MyAppVersion "2.0.0"
 #define MyAppPublisher "Rtixe"
 #define MyAppExeName "SURVIVANT.exe"
+#define MyUninstallerExeName "SURVIVANT-Supprimer.exe"
 
 [Setup]
 AppId={{B2F4D6A8-9C10-4E32-8F54-6A7B8C9D0E11}
