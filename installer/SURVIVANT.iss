@@ -34,11 +34,11 @@ Name: "desktopicon"; Description: "Créer un raccourci sur le Bureau"; GroupDesc
 
 [Files]
 Source: "..\publish\SURVIVANT.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\\publish-uninstaller\\SURVIVANT-Supprimer.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\publish-uninstaller\SURVIVANT-Supprimer.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\SURVIVANT"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
-Name: "{autoprograms}\\Désinstaller SURVIVANT"; Filename: "{app}\\{#MyUninstallerExeName}"; WorkingDir: "{app}"
+Name: "{autoprograms}\Désinstaller SURVIVANT"; Filename: "{app}\{#MyUninstallerExeName}"; WorkingDir: "{app}"
 Name: "{autodesktop}\SURVIVANT"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
