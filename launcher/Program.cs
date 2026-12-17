@@ -90,7 +90,8 @@ internal sealed class LauncherForm : Form
                 ?? throw new InvalidDataException("La release de ressources vg86 est introuvable.");
 
             var releaseAssets = resourceRelease.GetProperty("assets").EnumerateArray().ToArray();
-            var latestGame = releaseAssets
+            var latestGame = releases
+                .SelectMany(release => release.GetProperty("assets").EnumerateArray())
                 .Select(asset => new
                 {
                     Version = ParseVersion(asset.GetProperty("name").GetString() ?? ""),
@@ -240,14 +241,14 @@ internal sealed class LauncherForm : Form
             // pythonw masque les exceptions et faisait croire que le jeu avait démarré.
             string logsFolder = Path.Combine(_root, "Logs");
             Directory.CreateDirectory(logsFolder);
-            string launchLog = Path.Combine(logsFolder, $"demarrage-vg{package.Version}.log");
+            string launchLog = Path.Combine(logsFolder, $"demarrage-vg{latestGame.Version}.log");
             File.WriteAllText(launchLog,
-                $"Démarrage SURVIVANT vg{package.Version}{Environment.NewLine}" +
+                $"Démarrage SURVIVANT vg{latestGame.Version}{Environment.NewLine}" +
                 $"Python : {python}{Environment.NewLine}" +
                 $"Script : {Path.Combine(versionFolder, "Code", "interface.py")}{Environment.NewLine}" +
                 $"Dossier : {versionFolder}{Environment.NewLine}{Environment.NewLine}");
 
-            SetStatus($"Démarrage de SURVIVANT vg{package.Version}…");
+            SetStatus($"Démarrage de SURVIVANT vg{latestGame.Version}…");
             var psi = new ProcessStartInfo(python)
             {
                 WorkingDirectory = versionFolder,
@@ -280,7 +281,7 @@ internal sealed class LauncherForm : Form
                 throw new InvalidOperationException("Windows n’a pas réussi à démarrer Python.");
             gameProcess.BeginOutputReadLine();
             gameProcess.BeginErrorReadLine();
-            SetStatus($"Processus SURVIVANT vg{package.Version} démarré. Journal : {launchLog}");
+            SetStatus($"Processus SURVIVANT vg{latestGame.Version} démarré. Journal : {launchLog}");
         }
         catch (Exception ex)
         {
