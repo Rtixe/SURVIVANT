@@ -38,6 +38,7 @@ Source: "..\\publish-uninstaller\\SURVIVANT-Supprimer.exe"; DestDir: "{app}"; Fl
 
 [Icons]
 Name: "{autoprograms}\SURVIVANT"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
+Name: "{autoprograms}\\Désinstaller SURVIVANT"; Filename: "{app}\\{#MyUninstallerExeName}"; WorkingDir: "{app}"
 Name: "{autodesktop}\SURVIVANT"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
